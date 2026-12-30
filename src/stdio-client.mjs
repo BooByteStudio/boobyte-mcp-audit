@@ -293,9 +293,20 @@ export function createStdioMcpClient({
   });
 
   function waitStartupWindow(ms = 120) {
+    if (closed) return Promise.resolve();
     return new Promise((resolve) => {
-      const t = setTimeout(resolve, ms);
-      t.unref?.();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        child.off('exit', finish);
+        child.off('error', finish);
+        resolve();
+      };
+      const t = setTimeout(finish, ms);
+      child.once('exit', finish);
+      child.once('error', finish);
     });
   }
 
@@ -379,9 +390,11 @@ export function createStdioMcpClient({
           clearTimeout(softTimer);
           clearTimeout(hardTimer);
           child.off('exit', finish);
+          child.off('error', finish);
           resolve();
         };
         child.once('exit', finish);
+        child.once('error', finish);
         const softTimer = setTimeout(() => {
           try { child.kill('SIGTERM'); } catch { /* ignore */ }
         }, 250);
@@ -389,8 +402,6 @@ export function createStdioMcpClient({
           try { child.kill('SIGKILL'); } catch { /* ignore */ }
           finish();
         }, 800);
-        softTimer.unref?.();
-        hardTimer.unref?.();
       });
     }
 
