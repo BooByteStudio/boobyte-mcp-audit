@@ -1,0 +1,52 @@
+{
+  "name": "boobyte-mcp-audit",
+  "version": "1.0.0",
+  "description": "Zero-dependency local stdio MCP security auditor: JSON-RPC strictness, tool safety surface, 44-probe secret/OTP leak checks, path safety, and read-only config audits.",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {},
+  "author": "BOOBYTE LLC <support@boobyte.com>",
+  "homepage": "https://boobyte.com/mcp-audit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BooByteStudio/boobyte-mcp-audit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BooByteStudio/boobyte-mcp-audit/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-security",
+    "mcp-audit",
+    "model-context-protocol",
+    "security-scanner",
+    "json-rpc",
+    "stdio",
+    "secret-scanning",
+    "otp-redaction",
+    "zero-dependencies",
+    "local-first",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "boobyte-mcp-audit": "bin/boobyte-mcp-audit.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node ./bin/boobyte-mcp-audit.mjs --help",
+    "test": "node --test ./test/mcp-audit.test.mjs"
+  }
+}

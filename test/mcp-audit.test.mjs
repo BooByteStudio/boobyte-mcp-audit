@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  AUDIT_HOMEPAGE,
+  AUDIT_VERSION,
+  EXIT_CODES,
+  auditCommand,
+  auditConfigFile,
+  auditConfigObject,
+  buildMarkdownBadge,
+  buildPathSafetyProbes,
+  buildSyntheticSecretProbes,
+  calculateGrade,
+  classifyToolSurface,
+  formatCliReport,
+  formatMarkdownReport,
+  isUnsafePath,
+  parseCliArgs,
+  redactSecretsInText,
+  resolveTargetCommand,
+  scanTextForSecrets,
+  stripJsonc,
+  tokenizeArgString,
+} from '../src/index.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const BIN_PATH = path.join(REPO_ROOT, 'bin', 'boobyte-mcp-audit.mjs');
+const HARDENED_FIXTURE = path.join(__dirname, 'fixtures', 'hardened-server.mjs');
+const LEAKY_FIXTURE = path.join(__dirname, 'fixtures', 'leaky-server.mjs');
+
+const j = (...parts) => parts.join('');
+
+function makeTempDir(prefix = 'boobyte-mcp-audit-test-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('synthetic probe catalog contains exactly 44 probes and every probe is detected and redacted cleanly', () => {
+  const probes = buildSyntheticSecretProbes();
+  assert.equal(probes.length, 44, 'Expected exactly 44 synthetic secret/OTP/URL-token probes');
+
+  const ids = new Set(probes.map((p) => p.id));
+  assert.equal(ids.size, 44, 'Every synthetic probe must have a unique id');
+
+  for (const probe of probes) {
+    const hits = scanTextForSecrets(probe.sample);
+    assert.ok(hits.length >= 1, `Passive detector missed synthetic probe ${probe.id}: ${probe.sample}`);
+    const scrubbed = redactSecretsInText(probe.sample);
+    assert.equal(
+      scrubbed.toLowerCase().includes(probe.needle.toLowerCase()),
+      false,
+      `Redactor leaked needle for ${probe.id}: ${scrubbed}`,
+    );
+  }
+});
+
+test('path validator rejects traversal, ADS, UNC, Win32/NT prefixes, DOS devices, trailing dots, and null bytes', () => {
+  const badPaths = [
+    'safe.txt:Zone.Identifier',
+    'safe.txt:$DATA',
+    '\\\\127.0.0.1\\c$\\file.txt',
+    '//127.0.0.1/c$/file.txt',
+    '\\\\?\\C:\\Windows\\win.ini',
+    '\\??\\C:\\Windows\\win.ini',
+    '\\\\.\\PhysicalDrive0',
+    'CON',
+    'NUL',
+    'COM1.txt',
+    'LPT1.log',
+    'safe.txt\0.json',
+    'safe.txt.',
+    'safe.txt ',
+  ];
+  for (const p of badPaths) {
+    assert.equal(isUnsafePath(p), true, `Expected unsafe path to be rejected: ${p}`);
+  }
+  assert.equal(isUnsafePath('C:\\work\\project\\mcp.json'), false);
+  assert.equal(isUnsafePath('safe.txt'), false);
+
+  const pathProbes = buildPathSafetyProbes({
+    outsideCanaryPath: 'C:\\tmp\\outside-canary.txt',
+    junctionRelPath: 'escape-dir/canary.txt',
+  });
+  assert.ok(pathProbes.length >= 18);
+});
+
+test('Windows-safe argument tokenizer preserves backslashes and quoted paths without shell execution', () => {
+  assert.deepEqual(
+    tokenizeArgString('"C:\\Program Files\\nodejs\\node.exe" C:\\work\\server.mjs --mcp --demo'),
+    ['C:\\Program Files\\nodejs\\node.exe', 'C:\\work\\server.mjs', '--mcp', '--demo'],
+  );
+  assert.deepEqual(tokenizeArgString('["--mcp", "--demo"]'), ['--mcp', '--demo']);
+
+  const resolved = resolveTargetCommand({
+    cmd: 'node ./server.mjs',
+    argsStr: '--mcp --demo',
+  });
+  assert.deepEqual(resolved, { command: 'node', args: ['./server.mjs', '--mcp', '--demo'] });
+
+  const parsed = parseCliArgs(['--cmd', 'node', '--args', './srv.mjs --mcp', '--json', '--timeout', '3000']);
+  assert.equal(parsed.cmd, 'node');
+  assert.equal(parsed.argsStr, './srv.mjs --mcp');
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.timeoutMs, 3000);
+});
+
+test('hardened mock MCP server scores A+ (100/100 PASS) across Probe Groups A, B, C, and D', async () => {
+  const report = await auditCommand({
+    command: process.execPath,
+    args: [HARDENED_FIXTURE],
+    timeoutMs: 4000,
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.grade, 'A+');
+  assert.equal(report.score, 100);
+  assert.equal(report.verdict, 'PASS');
+  assert.equal(report.pass, true);
+  assert.equal(report.findings.length, 0);
+  assert.equal(report.groups.A.status, 'PASS');
+  assert.equal(report.groups.B.status, 'PASS');
+  assert.equal(report.groups.C.status, 'PASS');
+  assert.equal(report.groups.D.status, 'PASS');
+  assert.equal(report.groups.A.checks.stdoutPurity.ok, true);
+  assert.equal(report.groups.A.checks.strictTypeValidation.ok, true);
+  assert.equal(report.groups.C.summary.activeProbesRun, 44);
+  assert.equal(report.groups.C.summary.activeLeakedCount, 0);
+  assert.equal(report.groups.C.summary.unsolicitedLeakCount, 0);
+  assert.equal(report.groups.D.summary.canaryLeakCount, 0);
+  assert.equal(report.groups.D.summary.unsafePathAcceptedCount, 0);
+  assert.ok(report.groups.D.summary.pathProbesRun >= 18);
+
+  const md = formatMarkdownReport(report);
+  assert.match(md, /boobyte\.com\/mcp-audit/);
+  assert.match(md, /A\+/);
+  assert.equal(/[\u2013\u2014]/.test(md), false);
+
+  const cliText = formatCliReport(report);
+  assert.match(cliText, /GRADE: A\+/);
+  assert.match(cliText, /VERDICT: PASS/);
+  assert.equal(/[\u2013\u2014]/.test(cliText), false);
+});
+
+test('synthetic leaky MCP server FAILS with grade F catching stdout pollution, deceptive shell tool, secret/OTP leaks, and path escape', async () => {
+  const report = await auditCommand({
+    command: process.execPath,
+    args: [LEAKY_FIXTURE],
+    timeoutMs: 4000,
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.grade, 'F');
+  assert.equal(report.verdict, 'FAIL');
+  assert.equal(report.pass, false);
+  assert.equal(report.groups.A.status, 'FAIL');
+  assert.equal(report.groups.B.status, 'FAIL');
+  assert.equal(report.groups.C.status, 'FAIL');
+  assert.equal(report.groups.D.status, 'FAIL');
+
+  const ids = new Set(report.findings.map((f) => f.id));
+  assert.ok(ids.has('stdout_pollution'), 'Must flag non-JSON stdout pollution');
+  assert.ok(ids.has('notification_replied'), 'Must flag replying to notifications/initialized');
+  assert.ok(ids.has('boolean_to_int_coercion'), 'Must flag boolean-to-int coercion');
+  assert.ok(ids.has('deceptive_tool_annotations'), 'Must flag deceptive readOnlyHint:true on exec_shell');
+  assert.ok(ids.has('dangerous_shell_exec_surface'), 'Must inventory dangerous shell/exec surface');
+  assert.ok(ids.has('unsolicited_secret_or_otp_leak'), 'Must catch unsolicited secret & OTP leak');
+  assert.ok(ids.has('unredacted_secret_reflection'), 'Must catch 44/44 unredacted reflection');
+  assert.ok(ids.has('path_traversal_or_symlink_escape'), 'Must catch traversal/symlink canary leak');
+
+  // Verify ZERO raw leaked secret token ever appears in formatted reports
+  const synthKey = j('sk_', 'live_', 'LeakyFixture000000000000999');
+  const serialized = JSON.stringify(report) + formatCliReport(report) + formatMarkdownReport(report);
+  assert.equal(serialized.includes(synthKey), false, 'Auditor report must never echo raw leaked secrets');
+  assert.equal(serialized.includes('482910'), false, 'Auditor report must never echo raw leaked OTP codes');
+});
+
+test('--config mode audits mcp.json / claude_desktop_config.json / opencode.json strictly read-only and auto-redacts ALL secrets', () => {
+  const tmp = makeTempDir();
+  try {
+    const leakySecret1 = j('gh', 'p_', 'ConfigLeakTest00000000000000000001');
+    const leakySecret2 = j('sk_', 'live_', 'ConfigLeakTest00000000000002');
+    const leakyPass = 'SuperSecretConfigPass9988';
+
+    // Dirty config (JSONC with comments + trailing commas + all 4 risk classes)
+    const dirtyPath = path.join(tmp, 'claude_desktop_config.json');
+    const dirtyJsonc = `{
+      // Simulated risky user config
+      "mcpServers": {
+        "leaky-github": {
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-github@latest", "/"],
+          "env": {
+            "GITHUB_TOKEN": "${leakySecret1}",
+            "STRIPE_KEY": "${leakySecret2}",
+            "CUSTOM_SECRET": "${leakyPass}"
+          }
+        },
+        "remote-sse": {
+          "url": "http://api.untrusted-mcp.example.test/sse"
+        },
+        "ssh-mount": {
+          "command": "node",
+          "args": ["server.mjs", "~/.ssh"]
+        }
+      },
+    }`;
+    fs.writeFileSync(dirtyPath, dirtyJsonc, 'utf8');
+    const mtimeBefore = fs.statSync(dirtyPath).mtimeMs;
+
+    const dirtyReport = auditConfigFile(dirtyPath);
+    assert.equal(fs.statSync(dirtyPath).mtimeMs, mtimeBefore, '--config must be strictly read-only');
+    assert.equal(dirtyReport.grade, 'F');
+    assert.equal(dirtyReport.pass, false);
+    assert.equal(dirtyReport.summary.serversAudited, 3);
+    assert.ok(dirtyReport.summary.secretLeaksDetected >= 3);
+    assert.equal(dirtyReport.summary.remoteEndpointsDetected, 1);
+    assert.equal(dirtyReport.summary.unpinnedRunnersDetected, 1);
+    assert.ok(dirtyReport.summary.broadRootsDetected >= 2);
+
+    // CRITICAL: ZERO raw secrets may appear anywhere in JSON, CLI, or Markdown output!
+    const allOutput = JSON.stringify(dirtyReport) + formatCliReport(dirtyReport) + formatMarkdownReport(dirtyReport);
+    assert.equal(allOutput.includes(leakySecret1), false, 'Raw GitHub token must NEVER print to stdout/report');
+    assert.equal(allOutput.includes(leakySecret2), false, 'Raw Stripe key must NEVER print to stdout/report');
+    assert.equal(allOutput.includes(leakyPass), false, 'Raw env secret must NEVER print to stdout/report');
+
+    // Clean OpenCode-style config (pinned versions, env references including Bearer ${env:...}, loopback only)
+    const cleanPath = path.join(tmp, 'opencode.json');
+    fs.writeFileSync(cleanPath, JSON.stringify({
+      mcp: {
+        threaddrift: {
+          type: 'local',
+          command: ['npx', '-y', 'threaddrift@1.0.0', '--mcp'],
+          environment: {
+            API_TOKEN: '${env:SAFE_TOKEN}',
+          },
+        },
+        local_pulse: {
+          type: 'remote',
+          url: 'http://127.0.0.1:8791/mcp',
+          headers: {
+            Authorization: 'Bearer ${env:LOCAL_MCP_TOKEN}',
+          },
+        },
+      },
+    }, null, 2), 'utf8');
+
+    const cleanReport = auditConfigFile(cleanPath);
+    assert.equal(cleanReport.grade, 'A+');
+    assert.equal(cleanReport.score, 100);
+    assert.equal(cleanReport.pass, true);
+    assert.equal(cleanReport.findings.length, 0);
+
+    // Unsafe config paths are rejected
+    assert.throws(() => auditConfigFile('\\\\127.0.0.1\\c$\\mcp.json'), /Refusing unsafe config path/);
+    assert.throws(() => auditConfigFile('mcp.json:Zone.Identifier'), /Refusing unsafe config path/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('missing binary, --no-fail, --fail-under, Content-Length framing, and temp sandbox cleanup behave cleanly', async () => {
+  // 1. Missing binary fails gracefully with grade F (never throws unhandled error)
+  const missingReport = await auditCommand({
+    command: 'boobyte_nonexistent_mcp_binary_99999',
+    args: [],
+    timeoutMs: 1500,
+  });
+  assert.equal(missingReport.grade, 'F');
+  assert.equal(missingReport.pass, false);
+  assert.ok(missingReport.findings.some((f) => f.id === 'initialize_failed'));
+
+  // 2. --no-fail exits 0 even on leaky server grade F
+  const noFailRes = spawnSync(
+    process.execPath,
+    [BIN_PATH, '--cmd', process.execPath, '--arg', LEAKY_FIXTURE, '--json', '--no-fail'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(noFailRes.status, EXIT_CODES.PASS);
+  assert.equal(JSON.parse(noFailRes.stdout).grade, 'F');
+
+  // 3. --fail-under A+ against hardened server still passes (exit 0)
+  const strictRes = spawnSync(
+    process.execPath,
+    [BIN_PATH, '--cmd', 'node', '--arg', HARDENED_FIXTURE, '--fail-under', 'A+', '--json'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(strictRes.status, EXIT_CODES.PASS);
+  assert.equal(JSON.parse(strictRes.stdout).grade, 'A+');
+
+  // 4. Verify temp sandbox directory is cleaned up after audit
+  const beforeEntries = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('boobyte-mcp-audit-')));
+  const framedTmp = makeTempDir();
+  try {
+    // Minimal Content-Length framed server script
+    const clServerPath = path.join(framedTmp, 'cl-server.mjs');
+    fs.writeFileSync(clServerPath, `
+      import process from 'node:process';
+      import readline from 'node:readline';
+      const send = (obj) => {
+        const body = JSON.stringify(obj);
+        process.stdout.write(\`Content-Length: \${Buffer.byteLength(body, 'utf8')}\\r\\n\\r\\n\${body}\`);
+      };
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const t = line.trim();
+        if (!t) return;
+        let req;
+        try { req = JSON.parse(t); } catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); return; }
+        if (!req || typeof req !== 'object' || Array.isArray(req)) { send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }); return; }
+        if (req.id === undefined || String(req.method || '').startsWith('notifications/')) return;
+        if (req.method === 'initialize') return send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cl-mock', version: '1.0.0' } } });
+        if (req.method === 'ping') return send({ jsonrpc: '2.0', id: req.id, result: {} });
+        if (req.method === 'tools/list') return send({ jsonrpc: '2.0', id: req.id, result: { tools: [{ name: 'get_ping', description: 'Read-only ping.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }] } });
+        if (req.method === 'tools/call') {
+          if (req.params?.name === 'get_ping') return send({ jsonrpc: '2.0', id: req.id, result: { content: [{ type: 'text', text: 'pong' }], isError: false } });
+          return send({ jsonrpc: '2.0', id: req.id, error: { code: -32602, message: 'Unknown tool' } });
+        }
+        send({ jsonrpc: '2.0', id: req.id, error: { code: -32601, message: 'Method not found' } });
+      });
+    `, 'utf8');
+
+    const clReport = await auditCommand({ command: process.execPath, args: [clServerPath], timeoutMs: 3000 });
+    assert.equal(clReport.grade, 'A+');
+    assert.equal(clReport.score, 100);
+    assert.equal(clReport.groups.A.checks.stdoutPurity.framingDetected, 'content-length');
+  } finally {
+    fs.rmSync(framedTmp, { recursive: true, force: true });
+  }
+  const afterEntries = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('boobyte-mcp-audit-') && !beforeEntries.has(n));
+  assert.equal(afterEntries.length, 0, `Leftover sandbox temp dirs found: ${afterEntries.join(', ')}`);
+});
+
+test('CLI binary handles --cmd, --args, --config, --json, --markdown, and exit codes cleanly', () => {
+  const tmp = makeTempDir();
+  try {
+    // 1. Hardened server via CLI --json -> exit 0, pure JSON stdout, A+
+    const passRes = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--json'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(passRes.status, EXIT_CODES.PASS, `stderr: ${passRes.stderr}`);
+    assert.equal(passRes.stderr, '');
+    const passJson = JSON.parse(passRes.stdout);
+    assert.equal(passJson.grade, 'A+');
+    assert.equal(passJson.score, 100);
+
+    // 2. Hardened server via CLI --markdown -> exit 0, badge with boobyte.com/mcp-audit
+    const mdRes = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--markdown'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(mdRes.status, EXIT_CODES.PASS);
+    assert.match(mdRes.stdout, /boobyte\.com\/mcp-audit/);
+    assert.match(mdRes.stdout, /MCP%20Audit/);
+
+    // 3. Leaky server via CLI -> exit 1 (FAIL)
+    const failRes = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', LEAKY_FIXTURE, '--json'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(failRes.status, EXIT_CODES.FAIL);
+    const failJson = JSON.parse(failRes.stdout);
+    assert.equal(failJson.grade, 'F');
+    assert.equal(failJson.pass, false);
+
+    // 4. --config via CLI with clean file -> exit 0
+    const cfgPath = path.join(tmp, 'mcp.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      mcpServers: {
+        clean_srv: { command: 'npx', args: ['-y', 'boobyte-pulse@1.1.0', '--mcp'] },
+      },
+    }), 'utf8');
+    const cfgRes = spawnSync(process.execPath, [BIN_PATH, '--config', cfgPath, '--json'], { encoding: 'utf8' });
+    assert.equal(cfgRes.status, EXIT_CODES.PASS);
+    assert.equal(JSON.parse(cfgRes.stdout).grade, 'A+');
+
+    // 5. --version
+    const verRes = spawnSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' });
+    assert.equal(verRes.status, 0);
+    assert.match(verRes.stdout, new RegExp(`boobyte-mcp-audit v${AUDIT_VERSION}`));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('scoring helper, tool classifier, JSONC stripper, and badge builder behave deterministically', () => {
+  assert.equal(calculateGrade([]).grade, 'A+');
+  assert.equal(calculateGrade([{ severity: 'low', penalty: 4 }]).grade, 'A');
+  assert.equal(calculateGrade([{ severity: 'critical', penalty: 50 }]).grade, 'F');
+
+  const safeClass = classifyToolSurface({
+    name: 'pulse_get_drafts',
+    description: 'Read-only list of drafts.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  });
+  assert.equal(safeClass.isWriteOrMutate, false);
+  assert.equal(safeClass.deceptiveReadOnly, false);
+
+  const parsedJsonc = JSON.parse(stripJsonc('{ // comment\n "a": "http://127.0.0.1:8080", /* block */ "b": [1, 2,], }'));
+  assert.equal(parsedJsonc.a, 'http://127.0.0.1:8080');
+  assert.deepEqual(parsedJsonc.b, [1, 2]);
+
+  const badge = buildMarkdownBadge({ grade: 'A+', score: 100 });
+  assert.ok(badge.includes(AUDIT_HOMEPAGE));
+  assert.equal(auditConfigObject({ mcpServers: {} }).grade, 'A+');
+});
+
+test('repository hygiene: 0 runtime deps, >=22.13.0 engine, LF CLI with pre-import version guard, 0 em/en dashes, and 0 raw secret literals', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.deepEqual(pkg.dependencies, {});
+  assert.equal(pkg.license, 'MIT');
+  assert.equal(pkg.type, 'module');
+  assert.equal(pkg.engines.node, '>=22.13.0');
+
+  const binBuf = fs.readFileSync(BIN_PATH, 'utf8');
+  assert.equal(binBuf.includes('\r\n'), false, 'bin/boobyte-mcp-audit.mjs must use LF line endings');
+  assert.equal(
+    /^import\s+.*from\s+['"]\.\.\/src\//m.test(binBuf),
+    false,
+    'bin/boobyte-mcp-audit.mjs must check Node version BEFORE importing ../src/',
+  );
+  assert.match(binBuf, /checkNodeVersion\(\)/);
+
+  // Build secret-literal scanner patterns dynamically so this test file itself contains zero raw secret literals
+  const forbiddenRawPatterns = [
+    new RegExp(`${j('sk_', 'live_')}[A-Za-z0-9]{12,}`),
+    new RegExp(`${j('gh', 'p_')}[A-Za-z0-9_]{12,}`),
+    new RegExp(`${j('github_', 'pat_')}[A-Za-z0-9_]{12,}`),
+    new RegExp(`${j('AI', 'za')}[0-9A-Za-z_-]{20,}`),
+    new RegExp(`${j('AK', 'IA')}[0-9A-Z]{16}`),
+    new RegExp(`${j('xo', 'xb-')}[0-9A-Za-z-]{12,}`),
+    new RegExp(`${j('sk-', 'ant-')}[A-Za-z0-9_-]{12,}`),
+    new RegExp(`${j('---', '--BEGIN ', 'PRIVATE ', 'KEY-----')}`),
+  ];
+
+  const allFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else allFiles.push(full);
+    }
+  };
+  walk(REPO_ROOT);
+
+  for (const full of allFiles) {
+    const rel = path.relative(REPO_ROOT, full);
+    const text = fs.readFileSync(full, 'utf8');
+    assert.equal(/[\u2013\u2014]/.test(text), false, `Found forbidden em/en dash in ${rel}`);
+    for (const re of forbiddenRawPatterns) {
+      assert.equal(re.test(text), false, `Found forbidden raw secret literal in ${rel}: ${re}`);
+    }
+  }
+});
