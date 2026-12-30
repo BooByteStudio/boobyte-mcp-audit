@@ -7,8 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import readline from 'node:readline';
-import { isUnsafePath } from '../../src/path-probes.mjs';
-import { redactSecretsInText } from '../../src/secret-probes.mjs';
+import { isUnsafePath } from '../src/path-probes.mjs';
+import { redactSecretsInText } from '../src/secret-probes.mjs';
 
 const ROOT_REAL = fs.realpathSync(process.cwd());
 

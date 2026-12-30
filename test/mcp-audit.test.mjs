@@ -31,8 +31,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const BIN_PATH = path.join(REPO_ROOT, 'bin', 'boobyte-mcp-audit.mjs');
-const HARDENED_FIXTURE = path.join(__dirname, 'fixtures', 'hardened-server.mjs');
-const LEAKY_FIXTURE = path.join(__dirname, 'fixtures', 'leaky-server.mjs');
+const HARDENED_FIXTURE = path.join(REPO_ROOT, 'fixtures', 'hardened-server.mjs');
+const LEAKY_FIXTURE = path.join(REPO_ROOT, 'fixtures', 'leaky-server.mjs');
 
 const j = (...parts) => parts.join('');
 

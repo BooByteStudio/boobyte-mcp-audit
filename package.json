@@ -47,6 +47,6 @@
   ],
   "scripts": {
     "start": "node ./bin/boobyte-mcp-audit.mjs --help",
-    "test": "node --test ./test/mcp-audit.test.mjs"
+    "test": "node --test"
   }
 }
