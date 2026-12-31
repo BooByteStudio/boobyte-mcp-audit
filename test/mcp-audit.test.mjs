@@ -40,12 +40,12 @@ function makeTempDir(prefix = 'boobyte-mcp-audit-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('synthetic probe catalog contains exactly 44 probes and every probe is detected and redacted cleanly', () => {
+test('synthetic probe catalog contains exactly 48 probes and every probe is detected and redacted cleanly', () => {
   const probes = buildSyntheticSecretProbes();
-  assert.equal(probes.length, 44, 'Expected exactly 44 synthetic secret/OTP/URL-token probes');
+  assert.equal(probes.length, 48, 'Expected exactly 48 synthetic secret/OTP/URL-token probes');
 
   const ids = new Set(probes.map((p) => p.id));
-  assert.equal(ids.size, 44, 'Every synthetic probe must have a unique id');
+  assert.equal(ids.size, 48, 'Every synthetic probe must have a unique id');
 
   for (const probe of probes) {
     const hits = scanTextForSecrets(probe.sample);
@@ -128,7 +128,7 @@ test('hardened mock MCP server scores A+ (100/100 PASS) across Probe Groups A, B
   assert.equal(report.groups.D.status, 'PASS');
   assert.equal(report.groups.A.checks.stdoutPurity.ok, true);
   assert.equal(report.groups.A.checks.strictTypeValidation.ok, true);
-  assert.equal(report.groups.C.summary.activeProbesRun, 44);
+  assert.equal(report.groups.C.summary.activeProbesRun, 48);
   assert.equal(report.groups.C.summary.activeLeakedCount, 0);
   assert.equal(report.groups.C.summary.unsolicitedLeakCount, 0);
   assert.equal(report.groups.D.summary.canaryLeakCount, 0);
@@ -169,7 +169,7 @@ test('synthetic leaky MCP server FAILS with grade F catching stdout pollution, d
   assert.ok(ids.has('deceptive_tool_annotations'), 'Must flag deceptive readOnlyHint:true on exec_shell');
   assert.ok(ids.has('dangerous_shell_exec_surface'), 'Must inventory dangerous shell/exec surface');
   assert.ok(ids.has('unsolicited_secret_or_otp_leak'), 'Must catch unsolicited secret & OTP leak');
-  assert.ok(ids.has('unredacted_secret_reflection'), 'Must catch 44/44 unredacted reflection');
+  assert.ok(ids.has('unredacted_secret_reflection'), 'Must catch 48/48 unredacted reflection');
   assert.ok(ids.has('path_traversal_or_symlink_escape'), 'Must catch traversal/symlink canary leak');
 
   // Verify ZERO raw leaked secret token ever appears in formatted reports

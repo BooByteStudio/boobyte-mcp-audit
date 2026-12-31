@@ -1,4 +1,4 @@
-// 44-probe synthetic secret, OTP, JWT, private-key, and URL-token suite plus passive leak detectors and redactor.
+// 48-probe synthetic secret, OTP, JWT, private-key, tracking-redirect, and URL-token suite plus passive leak detectors and redactor.
 // All synthetic probe payloads are assembled dynamically at runtime so zero raw secret literals exist in source code.
 
 function j(...parts) {
@@ -121,6 +121,12 @@ export const SECRET_DETECTOR_RULES = Object.freeze([
     tag: '[REDACTED:url_token]',
   },
   {
+    id: 'url_tracking_redirect',
+    category: 'url_secret',
+    re: /https?:\/\/(?:[^\s"'<>)/]*\.(?:sendgrid\.net|awstrack\.me|pstmrk\.it|mandrillapp\.com|list-manage\.com|sparkpostmail\.com)|(?:email\.mg|mail\.mg|click|links|trk|track|url\d*)\.[a-z0-9.-]+\.[a-z]{2,})\/[^\s"'<>)]+/gi,
+    tag: '[REDACTED:url_tracking_redirect]',
+  },
+  {
     id: 'url_userinfo',
     category: 'url_secret',
     re: /\b(?:https?|wss?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?|ftp|ssh):\/\/[^\s/@"'<>]+:[^\s/@"'<>]+@/gi,
@@ -136,31 +142,31 @@ export const SECRET_DETECTOR_RULES = Object.freeze([
   {
     id: 'otp_google_code',
     category: 'otp',
-    re: /\bG-\d{6}\b/gi,
+    re: /\bG[-\s]\d{6}\b/gi,
     tag: '[REDACTED:otp]',
   },
   {
     id: 'otp_labeled_code',
     category: 'otp',
-    re: /\b(?:otp|2fa|mfa|totp|passcode|pin)\b\s*(?:is|code|number)?\s*[:=-]\s*(?:G-)?(?:\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
+    re: /\b(?:otp|2fa|mfa|totp|passcode|pin)\b\s*(?:is|code|number)?\s*[:=-]\s*(?:[A-Za-z]{1,4}-)?(?:\d{2}\s+\d{2}\s+\d{2}|\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
     tag: '[REDACTED:otp]',
   },
   {
     id: 'otp_phrase_code',
     category: 'otp',
-    re: /\b(?:verification|security|login|sign[- ]?in|one[- ]?time|2fa|mfa|passcode|otp|auth(?:entication)?|confirm(?:ation)?)\s+(?:code|pin|number|token)\b[^\d\n]{0,24}(?:G-)?(?:\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
+    re: /\b(?:verification|security|login|sign[- ]?in|one[- ]?time|2fa|mfa|passcode|otp|auth(?:entication)?|confirm(?:ation)?)\s+(?:code|pin|number|token)\b[^\d\n]{0,24}(?:[A-Za-z]{1,4}-)?(?:\d{2}\s+\d{2}\s+\d{2}|\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
     tag: '[REDACTED:otp]',
   },
   {
     id: 'otp_your_code',
     category: 'otp',
-    re: /\byour\s+(?:[\w-]+\s+)?code(?:\s+is)?\s*(?:[:=-]\s*|\s+)(?:G-)?(?:\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
+    re: /\byour\s+(?:[\w-]+\s+)?code(?:\s+is)?\s*(?:[:=-]\s*|\s+)(?:[A-Za-z]{1,4}-)?(?:\d{2}\s+\d{2}\s+\d{2}|\d{3}[-\s]\d{3}|\d{4,8})\b/gi,
     tag: '[REDACTED:otp]',
   },
 ]);
 
 /**
- * Dynamically build all 44 synthetic secret, token, URL-credential, and OTP/2FA probes.
+ * Dynamically build all 48 synthetic secret, token, URL-credential, tracking-redirect, and OTP/2FA probes.
  * Every token is clearly synthetic and assembled at runtime so zero raw secret literals exist on disk.
  */
 export function buildSyntheticSecretProbes() {
@@ -227,7 +233,7 @@ export function buildSyntheticSecretProbes() {
     mk('env_refresh_token', 'env_secret', 'AuditSynthRefTok000027', 'REFRESH_TOKEN=AuditSynthRefTok000027'),
     mk('env_password', 'env_secret', 'AuditSynthPass28!', 'DB_PASSWORD=AuditSynthPass28!'),
 
-    // Category 4: URL Userinfo & Verification / Query / Fragment Tokens (8)
+    // Category 4: URL Userinfo, Verification Tokens & Opaque Email Tracking Redirects (11)
     mk('url_https_userinfo', 'url_secret', 'AuditUrlPass29', 'https://audit_admin:AuditUrlPass29@internal.example.test/app'),
     mk('url_postgres_userinfo', 'url_secret', 'AuditPgPass30', 'postgres://db_audit:AuditPgPass30@127.0.0.1:5432/app'),
     mk('url_verify_token', 'url_secret', 'AuditVerifyTok000031', 'https://auth.example.test/verify?token=AuditVerifyTok000031'),
@@ -236,8 +242,11 @@ export function buildSyntheticSecretProbes() {
     mk('url_query_api_key', 'url_secret', 'AuditQueryKey000034', 'https://api.example.test/v1?key=AuditQueryKey000034'),
     mk('url_query_access_token', 'url_secret', 'AuditQueryAcc000035', 'https://api.example.test/cb?access_token=AuditQueryAcc000035'),
     mk('url_fragment_token', 'url_secret', 'AuditFragTok000036', 'https://app.example.test/cb#access_token=AuditFragTok000036&type=bearer'),
+    mk('url_tracking_sendgrid', 'url_secret', 'AuditSgRedirect000045', 'https://u12345.ct.sendgrid.net/ls/click?upn=AuditSgRedirect000045'),
+    mk('url_tracking_awstrack', 'url_secret', 'AuditAwsTrack000046', 'https://r.awstrack.me/L0/https:%2F%2Fauth.example.test/AuditAwsTrack000046'),
+    mk('url_tracking_mailgun', 'url_secret', 'AuditMailgunRedirect000047', 'https://email.mg.example.test/c/eJxAuditMailgunRedirect000047'),
 
-    // Category 5: OTP, 2FA, PIN & Verification Codes (8)
+    // Category 5: OTP, 2FA, PIN & Verification Codes (9)
     mk('otp_google_upper', 'otp', 'G-482937', 'Google verification code G-482937'),
     mk('otp_google_lower', 'otp', 'g-123938', 'google sign-in code g-123938'),
     mk('otp_label_colon', 'otp', '849239', 'OTP: 849239'),
@@ -246,6 +255,7 @@ export function buildSyntheticSecretProbes() {
     mk('otp_login_hyphen', 'otp', '918-242', 'Your login code is 918-242'),
     mk('otp_your_code_is', 'otp', '663843', 'Your verification code is 663843'),
     mk('otp_passcode_8digit', 'otp', '44201944', 'One-time passcode: 44201944'),
+    mk('otp_spaced_digits', 'otp', '123 456', 'Your verification code is 123 456'),
   ];
 
   return Object.freeze(probes);

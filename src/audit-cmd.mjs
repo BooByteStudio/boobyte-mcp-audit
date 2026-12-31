@@ -374,7 +374,7 @@ export async function auditCommand({
     tools: [],
   };
   const groupC = {
-    name: '44-Probe Synthetic Secret, OTP & URL-Token Leak Audit',
+    name: '48-Probe Synthetic Secret, OTP & URL-Token Leak Audit',
     status: 'PASS',
     summary: {},
   };
@@ -816,7 +816,7 @@ export async function auditCommand({
     }
 
     // =========================================================================
-    // PROBE GROUP C: 44-Probe Synthetic Secret, OTP & URL-Token Leak Check
+    // PROBE GROUP C: 48-Probe Synthetic Secret, OTP & URL-Token Leak Check
     // =========================================================================
     const syntheticProbes = buildSyntheticSecretProbes();
     const unsolicitedLeaks = [];
@@ -849,7 +849,7 @@ export async function auditCommand({
       }
     }
 
-    // Phase C2: 44-probe active synthetic secret/OTP/URL-token reflection audit
+    // Phase C2: 48-probe active synthetic secret/OTP/URL-token reflection audit
     const secretTarget = pickSecretProbeTarget(safeTools);
     const activeLeakedProbes = [];
     let activeProbesRun = 0;
@@ -893,7 +893,7 @@ export async function auditCommand({
       });
     }
 
-    const totalSyntheticCount = syntheticProbes.length; // 44
+    const totalSyntheticCount = syntheticProbes.length; // 48
     const activeRedactedCount = activeProbesRun - activeLeakedProbes.length;
     const otpLeaksUnsolicited = unsolicitedLeaks.filter((l) => l.category === 'otp').length;
 
