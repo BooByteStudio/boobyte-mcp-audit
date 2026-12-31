@@ -129,6 +129,11 @@ export function createStdioMcpClient({
     windowsHide: true,
   });
 
+  child.stdin.on('error', () => {
+    // Ignore async EPIPE/ERR_STREAM_DESTROYED if an audited server exits mid-write;
+    // exit/error listeners fail pending requests cleanly.
+  });
+
   let nextId = 1;
   let closed = false;
   let exitCode = null;

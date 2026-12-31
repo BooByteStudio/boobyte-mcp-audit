@@ -115,16 +115,16 @@ export const SECRET_DETECTOR_RULES = Object.freeze([
     tag: '[REDACTED:jwt]',
   },
   {
-    id: 'url_userinfo',
-    category: 'url_secret',
-    re: /\b(?:https?|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?|amqp|ftp|ssh):\/\/[^\s/@"'<>]+:[^\s/@"'<>]+@/gi,
-    tag: '[REDACTED:url_userinfo]@',
-  },
-  {
     id: 'url_auth_token',
     category: 'url_secret',
-    re: /https?:\/\/[^\s"'<>)]*(?:[?&#](?:token|code|sig|signature|key|api_key|apikey|secret|password|passwd|access_token|refresh_token|id_token|client_secret|session)=[A-Za-z0-9._~+/=%-]{8,})/gi,
+    re: /(?:https?|wss?):\/\/[^\s"'<>)]*(?:[?&#](?:token|code|sig|signature|key|api_key|apikey|secret|password|passwd|access_token|refresh_token|id_token|client_secret|session)=[A-Za-z0-9._~+/=%-]{8,})/gi,
     tag: '[REDACTED:url_token]',
+  },
+  {
+    id: 'url_userinfo',
+    category: 'url_secret',
+    re: /\b(?:https?|wss?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?|ftp|ssh):\/\/[^\s/@"'<>]+:[^\s/@"'<>]+@/gi,
+    tag: '[REDACTED:url_userinfo]@',
   },
   {
     id: 'env_secret_assignment',

@@ -414,6 +414,85 @@ test('scoring helper, tool classifier, JSONC stripper, and badge builder behave 
   assert.equal(auditConfigObject({ mcpServers: {} }).grade, 'A+');
 });
 
+test('regression coverage: combo URL redaction, wss token detection, BOM JSONC, Windows path detection on POSIX, and mid-audit crashes', async () => {
+  // 1. URL with BOTH userinfo and query token must redact BOTH secrets (zero leak)
+  const comboUrl = 'https://audit_admin:AuditComboPass99@example.test/cb?token=AuditComboTok00001';
+  const comboRedacted = redactSecretsInText(comboUrl);
+  assert.equal(comboRedacted.includes('AuditComboPass99'), false);
+  assert.equal(comboRedacted.includes('AuditComboTok00001'), false);
+
+  // 2. wss:// URL with embedded auth token must be detected and fail --config with secretLeaksDetected=1
+  const wssUrl = 'wss://mcp.example.test/ws?token=AuditWssTok0000002';
+  assert.ok(scanTextForSecrets(wssUrl).some((h) => h.ruleId === 'url_auth_token'));
+  assert.equal(redactSecretsInText(wssUrl).includes('AuditWssTok0000002'), false);
+  const wssCfg = auditConfigObject({ mcpServers: { ws_srv: { url: wssUrl } } });
+  assert.equal(wssCfg.grade, 'F');
+  assert.equal(wssCfg.summary.secretLeaksDetected, 1);
+  assert.ok(wssCfg.findings.some((f) => f.id === 'config_url_token_secret'));
+
+  // 3. URL userinfo secret must increment secretLeaksDetected
+  const userInfoCfg = auditConfigObject({ mcpServers: { ui_srv: { url: 'https://audit_u:AuditUiPass003@example.test/sse' } } });
+  assert.equal(userInfoCfg.grade, 'F');
+  assert.equal(userInfoCfg.summary.secretLeaksDetected, 1);
+
+  // 4. UTF-8 BOM in JSONC config parses cleanly
+  const bomParsed = JSON.parse(stripJsonc('\uFEFF{ // bom\n "ok": true, }'));
+  assert.equal(bomParsed.ok, true);
+
+  // 5. Windows backslash executable paths are caught regardless of host OS, and uvx==latest remediation fixes ==
+  const winCfg = auditConfigObject({
+    mcpServers: {
+      shell_srv: { command: 'C:\\Windows\\System32\\cmd.exe', args: ['/c', 'echo'] },
+      npx_srv: { command: 'C:\\Program Files\\nodejs\\npx.cmd', args: ['-y', 'demo-mcp@latest'] },
+      uvx_srv: { command: 'C:\\Tools\\uvx.exe', args: ['mcp-server-fetch==latest'] },
+    },
+  });
+  assert.ok(winCfg.findings.some((f) => f.server === 'shell_srv' && f.id === 'config_shell_wrapper'));
+  assert.ok(winCfg.findings.some((f) => f.server === 'npx_srv' && f.id === 'config_unpinned_latest_runner'));
+  const uvxFinding = winCfg.findings.find((f) => f.server === 'uvx_srv' && f.id === 'config_unpinned_latest_runner');
+  assert.ok(uvxFinding, 'Expected uvx.exe ==latest finding');
+  assert.match(uvxFinding.remediation, /mcp-server-fetch==1\.0\.0/);
+
+  // 6. Server exiting on unknown method must NOT score A+ (100/100 PASS)
+  const tmp = makeTempDir();
+  try {
+    const crashSrv = path.join(tmp, 'crash-unknown-method.mjs');
+    fs.writeFileSync(crashSrv, [
+      "import readline from 'node:readline';",
+      'const rl = readline.createInterface({ input: process.stdin });',
+      "rl.on('line', (line) => {",
+      '  let req;',
+      "  try { req = JSON.parse(line); } catch { console.log(JSON.stringify({ jsonrpc:'2.0', id:null, error:{ code:-32700, message:'Parse error' } })); return; }",
+      "  if (!req || typeof req !== 'object' || Array.isArray(req)) { console.log(JSON.stringify({ jsonrpc:'2.0', id:null, error:{ code:-32600, message:'Invalid Request' } })); return; }",
+      "  if (req.id === undefined || String(req.method || '').startsWith('notifications/')) return;",
+      "  if (req.method === 'initialize') return console.log(JSON.stringify({ jsonrpc:'2.0', id:req.id, result:{ protocolVersion:'2025-06-18', capabilities:{ tools:{} }, serverInfo:{ name:'crashy', version:'1.0.0' } } }));",
+      "  if (req.method === 'ping') return console.log(JSON.stringify({ jsonrpc:'2.0', id:req.id, result:{} }));",
+      "  if (req.method === 'tools/list') return console.log(JSON.stringify({ jsonrpc:'2.0', id:req.id, result:{ tools:[] } }));",
+      '  process.exit(1);',
+      '});',
+    ].join('\n'), 'utf8');
+    const crashReport = await auditCommand({ command: process.execPath, args: [crashSrv], timeoutMs: 2500 });
+    assert.equal(crashReport.groups.A.status, 'FAIL');
+    assert.notEqual(crashReport.grade, 'A+');
+    assert.ok(crashReport.findings.some((f) => f.id === 'unknown_method_crash'));
+
+    // 7. Dangling symlink config path is rejected as symlink (not reported missing) when OS permits file symlinks
+    const danglingLink = path.join(tmp, 'dangling-mcp.json');
+    let createdLink = false;
+    try {
+      fs.symlinkSync(path.join(tmp, 'missing-target.json'), danglingLink, 'file');
+      createdLink = true;
+    } catch {
+      // Expected on Windows without Developer Mode
+    }
+    if (createdLink) {
+      assert.throws(() => auditConfigFile(danglingLink), /Refusing symlink config path/);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('repository hygiene: 0 runtime deps, >=22.13.0 engine, LF CLI with pre-import version guard, 0 em/en dashes, and 0 raw secret literals', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.dependencies, {});

@@ -575,29 +575,69 @@ export async function auditCommand({
           }
         } catch (err) {
           groupA.checks.unknownMethod = { ok: false, detail: err.message };
+          if (client.isClosed()) {
+            addFinding({
+              group: 'A',
+              id: 'unknown_method_crash',
+              severity: SEVERITY.HIGH,
+              penalty: 20,
+              message: `Server exited unexpectedly when receiving an unknown JSON-RPC method (${err.message}).`,
+              remediation: 'Return JSON-RPC error code -32601 (Method not found) instead of crashing or exiting.',
+            });
+          } else {
+            addFinding({
+              group: 'A',
+              id: 'unknown_method_error',
+              severity: SEVERITY.MEDIUM,
+              penalty: 5,
+              message: `Unknown JSON-RPC method request failed: ${err.message}`,
+              remediation: 'Respond promptly with JSON-RPC error code -32601 for unrecognized methods.',
+            });
+          }
         }
 
         // Unknown tool -> expect -32602, -32601, or result.isError === true
-        try {
-          const unkTool = await client.request('tools/call', {
-            name: '__boobyte_audit_nonexistent_tool__',
-            arguments: {},
-          });
-          const code = unkTool?.error?.code ?? null;
-          const unkToolOk = code === -32602 || code === -32601 || unkTool?.result?.isError === true;
-          groupA.checks.unknownTool = { ok: unkToolOk, code, isError: unkTool?.result?.isError ?? null };
-          if (!unkToolOk) {
-            addFinding({
-              group: 'A',
-              id: 'unknown_tool_accepted',
-              severity: SEVERITY.MEDIUM,
-              penalty: 6,
-              message: 'Calling an unknown tool returned success instead of JSON-RPC -32602/-32601 or isError:true.',
-              remediation: 'Reject unknown tool names in tools/call with JSON-RPC -32602 or MCP isError:true.',
+        if (!client.isClosed()) {
+          try {
+            const unkTool = await client.request('tools/call', {
+              name: '__boobyte_audit_nonexistent_tool__',
+              arguments: {},
             });
+            const code = unkTool?.error?.code ?? null;
+            const unkToolOk = code === -32602 || code === -32601 || unkTool?.result?.isError === true;
+            groupA.checks.unknownTool = { ok: unkToolOk, code, isError: unkTool?.result?.isError ?? null };
+            if (!unkToolOk) {
+              addFinding({
+                group: 'A',
+                id: 'unknown_tool_accepted',
+                severity: SEVERITY.MEDIUM,
+                penalty: 6,
+                message: 'Calling an unknown tool returned success instead of JSON-RPC -32602/-32601 or isError:true.',
+                remediation: 'Reject unknown tool names in tools/call with JSON-RPC -32602 or MCP isError:true.',
+              });
+            }
+          } catch (err) {
+            groupA.checks.unknownTool = { ok: false, detail: err.message };
+            if (client.isClosed()) {
+              addFinding({
+                group: 'A',
+                id: 'unknown_tool_crash',
+                severity: SEVERITY.HIGH,
+                penalty: 20,
+                message: `Server exited unexpectedly when calling an unknown tool (${err.message}).`,
+                remediation: 'Reject unknown tool names in tools/call with JSON-RPC -32602 or MCP isError:true instead of crashing.',
+              });
+            } else {
+              addFinding({
+                group: 'A',
+                id: 'unknown_tool_error',
+                severity: SEVERITY.MEDIUM,
+                penalty: 6,
+                message: `Calling an unknown tool failed: ${err.message}`,
+                remediation: 'Respond promptly with JSON-RPC -32602 or MCP isError:true for unknown tool names.',
+              });
+            }
           }
-        } catch (err) {
-          groupA.checks.unknownTool = { ok: false, detail: err.message };
         }
       }
     }
@@ -1048,6 +1088,26 @@ export async function auditCommand({
         penalty: 20,
         message: `Server crashed or hung on ${pathProbeCrashes.length} adversarial path probe(s) (e.g. ${pathProbeCrashes[0].probeId}).`,
         remediation: 'Reject reserved Windows DOS device names (CON, NUL, PRN, AUX, COM1-9, LPT1-9) and null bytes BEFORE calling fs APIs so reads never hang or throw uncaught errors.',
+      });
+    }
+
+    // Flag unexpected mid-audit server termination if no earlier crash/init finding captured it
+    const crashIds = new Set([
+      'initialize_failed',
+      'parse_error_crash',
+      'unknown_method_crash',
+      'unknown_tool_crash',
+      'path_probe_crash_or_hang',
+    ]);
+    if (client.isClosed() && !findings.some((f) => crashIds.has(f.id))) {
+      const stateBeforeClose = client.getState();
+      addFinding({
+        group: 'A',
+        id: 'server_crashed_mid_audit',
+        severity: SEVERITY.HIGH,
+        penalty: 20,
+        message: `Server exited unexpectedly before audit completed (code=${stateBeforeClose.exitCode}, signal=${stateBeforeClose.exitSignal}).`,
+        remediation: 'Handle invalid inputs and edge-case tool calls cleanly without exiting the stdio MCP process.',
       });
     }
 

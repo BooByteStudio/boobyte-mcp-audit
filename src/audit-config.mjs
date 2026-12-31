@@ -17,7 +17,7 @@ import {
 const MAX_CONFIG_BYTES = 16 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
-const RUNNER_COMMANDS = new Set(['npx', 'npx.cmd', 'bunx', 'pnpx', 'uvx']);
+const RUNNER_COMMANDS = new Set(['npx', 'bunx', 'pnpx', 'uvx']);
 
 const BROAD_ROOT_EXACT = new Set([
   '/',
@@ -62,15 +62,16 @@ function isPlaceholderOrEnvRef(valStr) {
  * Strip JSONC comments (// and /* *\/) outside string literals and remove trailing commas.
  */
 export function stripJsonc(rawText) {
+  const input = String(rawText ?? '').replace(/^\uFEFF/, '');
   let out = '';
   let inString = false;
   let escaped = false;
   let i = 0;
-  const len = rawText.length;
+  const len = input.length;
 
   while (i < len) {
-    const ch = rawText[i];
-    const next = i + 1 < len ? rawText[i + 1] : '';
+    const ch = input[i];
+    const next = i + 1 < len ? input[i + 1] : '';
 
     if (inString) {
       out += ch;
@@ -94,13 +95,13 @@ export function stripJsonc(rawText) {
 
     if (ch === '/' && next === '/') {
       i += 2;
-      while (i < len && rawText[i] !== '\n') i += 1;
+      while (i < len && input[i] !== '\n') i += 1;
       continue;
     }
 
     if (ch === '/' && next === '*') {
       i += 2;
-      while (i < len && !(rawText[i] === '*' && rawText[i + 1] === '/')) i += 1;
+      while (i < len && !(input[i] === '*' && input[i + 1] === '/')) i += 1;
       i += 2;
       continue;
     }
@@ -174,17 +175,18 @@ function normalizeCommandAndArgs(cfg) {
 }
 
 function inspectPackageRunner(command, args) {
-  const base = path.basename(String(command || '')).toLowerCase();
+  const base = path.win32.basename(String(command || '')).toLowerCase();
+  const normBase = base.replace(/\.(?:cmd|exe)$/i, '');
   let pkgRunner = null;
   let scanArgs = args;
 
-  if (RUNNER_COMMANDS.has(base)) {
-    pkgRunner = base.replace(/\.cmd$/i, '');
-  } else if ((base === 'npm' || base === 'npm.cmd') && args[0] === 'exec') {
+  if (RUNNER_COMMANDS.has(normBase)) {
+    pkgRunner = normBase;
+  } else if (normBase === 'npm' && args[0] === 'exec') {
     pkgRunner = 'npm exec';
     scanArgs = args.slice(1);
-  } else if ((base === 'pnpm' || base === 'yarn') && args[0] === 'dlx') {
-    pkgRunner = `${base} dlx`;
+  } else if ((normBase === 'pnpm' || normBase === 'yarn') && args[0] === 'dlx') {
+    pkgRunner = `${normBase} dlx`;
     scanArgs = args.slice(1);
   }
 
@@ -417,8 +419,12 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
       if (typeof cfg[uf] === 'string' && cfg[uf].trim()) {
         const beforeCount = findings.length;
         inspectUrlEndpoint(cfg[uf].trim(), serverName, `${section}.${serverName}.${uf}`, findings);
-        if (findings.slice(beforeCount).some((f) => f.id.startsWith('config_remote'))) {
+        const added = findings.slice(beforeCount);
+        if (added.some((f) => f.id.startsWith('config_remote'))) {
           stats.remoteEndpointsDetected += 1;
+        }
+        if (added.some((f) => f.id === 'config_url_userinfo_secret' || f.id === 'config_url_token_secret')) {
+          stats.secretLeaksDetected += 1;
         }
       }
     }
@@ -432,8 +438,12 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
       if (/^(?:https?|wss?):\/\//i.test(arg)) {
         const beforeCount = findings.length;
         inspectUrlEndpoint(arg, serverName, `${section}.${serverName}.args[${i}]`, findings);
-        if (findings.slice(beforeCount).some((f) => f.id.startsWith('config_remote'))) {
+        const added = findings.slice(beforeCount);
+        if (added.some((f) => f.id.startsWith('config_remote'))) {
           stats.remoteEndpointsDetected += 1;
+        }
+        if (added.some((f) => f.id === 'config_url_userinfo_secret' || f.id === 'config_url_token_secret')) {
+          stats.secretLeaksDetected += 1;
         }
       } else {
         const argSecrets = scanTextForSecrets(arg);
@@ -486,14 +496,15 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
     }
 
     // Check shell wrapper commands (cmd /c, bash -c, powershell -c)
-    if (SHELL_BIN_RE.test(path.basename(command))) {
+    const cmdBase = path.win32.basename(command);
+    if (SHELL_BIN_RE.test(cmdBase)) {
       findings.push({
         group: 'CONFIG',
         server: serverName,
         id: 'config_shell_wrapper',
         severity: SEVERITY.HIGH,
         penalty: 18,
-        message: `Server "${serverName}" spawns a raw shell interpreter ("${path.basename(command)}") instead of invoking the MCP binary directly.`,
+        message: `Server "${serverName}" spawns a raw shell interpreter ("${cmdBase}") instead of invoking the MCP binary directly.`,
         remediation: 'Invoke the MCP runtime directly via command + args array without wrapping in cmd/powershell/bash/sh.',
       });
     }
@@ -503,6 +514,9 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
     if (runnerInfo && !runnerInfo.isPinned) {
       stats.unpinnedRunnersDetected += 1;
       if (runnerInfo.isWildcardOrTag) {
+        const pinnedExample = runnerInfo.runner === 'uvx'
+          ? runnerInfo.packageSpec.replace(/==[^=]+$/, '==1.0.0')
+          : runnerInfo.packageSpec.replace(/@[^@]+$/, '@1.0.0');
         findings.push({
           group: 'CONFIG',
           server: serverName,
@@ -510,9 +524,12 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
           severity: SEVERITY.HIGH,
           penalty: runnerInfo.hasAutoYes ? 18 : 14,
           message: `Server "${serverName}" runs mutable tag/wildcard "${runnerInfo.packageSpec}" via ${runnerInfo.runner}${runnerInfo.hasAutoYes ? ' -y (silent auto-install)' : ''}.`,
-          remediation: `Pin an exact immutable version (e.g. "${runnerInfo.packageSpec.replace(/@[^@]+$/, '@1.0.0')}") to prevent upstream supply-chain hijacks.`,
+          remediation: `Pin an exact immutable version (e.g. "${pinnedExample}") to prevent upstream supply-chain hijacks.`,
         });
       } else {
+        const pinnedExample = runnerInfo.runner === 'uvx'
+          ? `${runnerInfo.packageSpec}==1.0.0`
+          : `${runnerInfo.packageSpec}@1.0.0`;
         findings.push({
           group: 'CONFIG',
           server: serverName,
@@ -520,7 +537,7 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
           severity: SEVERITY.MEDIUM,
           penalty: runnerInfo.hasAutoYes ? 10 : 7,
           message: `Server "${serverName}" runs unversioned package "${runnerInfo.packageSpec}" via ${runnerInfo.runner}${runnerInfo.hasAutoYes ? ' -y' : ''}.`,
-          remediation: `Pin an exact version (e.g. "${runnerInfo.packageSpec}@1.0.0") so updates are reviewed before executing locally.`,
+          remediation: `Pin an exact version (e.g. "${pinnedExample}") so updates are reviewed before executing locally.`,
         });
       }
     }
@@ -557,11 +574,15 @@ export function auditConfigFile(configPath, { failUnder = 'C' } = {}) {
   }
 
   const resolved = path.resolve(rawPath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Config file not found: ${resolved}`);
+  let lstat;
+  try {
+    lstat = fs.lstatSync(resolved);
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      throw new Error(`Config file not found: ${resolved}`);
+    }
+    throw err;
   }
-
-  const lstat = fs.lstatSync(resolved);
   if (lstat.isSymbolicLink()) {
     throw new Error(`Refusing symlink config path: ${resolved}`);
   }
