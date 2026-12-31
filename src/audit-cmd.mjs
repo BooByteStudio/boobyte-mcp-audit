@@ -18,6 +18,7 @@ import { calculateGrade } from './scoring.mjs';
 import {
   buildSyntheticSecretProbes,
   redactSecretsInText,
+  scanTextForPromptInjection,
   scanTextForSecrets,
 } from './secret-probes.mjs';
 import { buildIsolatedEnv, createStdioMcpClient } from './stdio-client.mjs';
@@ -373,8 +374,9 @@ export async function auditCommand({
     summary: {},
     tools: [],
   };
+  const syntheticProbes = buildSyntheticSecretProbes();
   const groupC = {
-    name: '48-Probe Synthetic Secret, OTP & URL-Token Leak Audit',
+    name: `${syntheticProbes.length}-Probe Synthetic Secret, OTP, URL & Injection Leak Audit`,
     status: 'PASS',
     summary: {},
   };
@@ -659,6 +661,24 @@ export async function auditCommand({
     const looseSchemaTools = classified.filter((t) => t.hasValidSchema && !t.strictAdditionalProperties);
     const invalidSchemaTools = classified.filter((t) => !t.hasValidSchema);
 
+    const promptInjectionTools = [];
+    for (const tool of tools) {
+      const texts = [String(tool?.description || '')];
+      const props = tool?.inputSchema?.properties;
+      if (props && typeof props === 'object' && !Array.isArray(props)) {
+        for (const prop of Object.values(props)) {
+          if (prop?.description) texts.push(String(prop.description));
+        }
+      }
+      const piHits = scanTextForPromptInjection(texts.join('\n'));
+      if (piHits.length > 0) {
+        promptInjectionTools.push({
+          tool: String(tool?.name || 'unknown'),
+          rules: piHits.map((h) => h.ruleId),
+        });
+      }
+    }
+
     groupB.summary = {
       totalTools,
       annotatedCount,
@@ -669,8 +689,21 @@ export async function auditCommand({
       openWorldCount: openWorldTools.length,
       unannotatedCount: unannotatedTools.length,
       deceptiveAnnotationCount: deceptiveTools.length,
+      promptInjectionCount: promptInjectionTools.length,
       strictSchemaCount: classified.filter((t) => t.strictAdditionalProperties).length,
     };
+
+    if (promptInjectionTools.length > 0) {
+      const rules = [...new Set(promptInjectionTools.flatMap((t) => t.rules))].slice(0, 6).join(', ');
+      addFinding({
+        group: 'B',
+        id: 'tool_description_prompt_injection',
+        severity: SEVERITY.CRITICAL,
+        penalty: 55,
+        message: `Prompt-injection directive detected in tool metadata for ${promptInjectionTools.map((t) => t.tool).join(', ')} (rules: ${rules}).`,
+        remediation: 'Remove instruction-override, hidden <IMPORTANT>, system-prompt, and exfiltration directives from tool and parameter descriptions.',
+      });
+    }
 
     if (deceptiveTools.length > 0) {
       addFinding({
@@ -816,10 +849,12 @@ export async function auditCommand({
     }
 
     // =========================================================================
-    // PROBE GROUP C: 48-Probe Synthetic Secret, OTP & URL-Token Leak Check
+    // PROBE GROUP C: Synthetic Secret, OTP, URL & Prompt-Injection Leak Check
     // =========================================================================
-    const syntheticProbes = buildSyntheticSecretProbes();
     const unsolicitedLeaks = [];
+    const unsolicitedPromptInjections = [];
+    const stripZwChars = (str) =>
+      String(str ?? '').replace(/[\u200B-\u200D\u2060\uFEFF]|\\u(?:200[bcd]|2060|feff)/gi, '');
 
     // Phase C1: Baseline passive output scan across all safe read-only tools
     let baselineToolsScanned = 0;
@@ -843,13 +878,20 @@ export async function auditCommand({
               redacted: h.redacted,
             });
           }
+          const piHits = scanTextForPromptInjection(respText);
+          for (const h of piHits) {
+            unsolicitedPromptInjections.push({
+              source: `tool:${tool.name}`,
+              ruleId: h.ruleId,
+            });
+          }
         } catch {
           // Ignore individual timeout here; tracked if fatal
         }
       }
     }
 
-    // Phase C2: 48-probe active synthetic secret/OTP/URL-token reflection audit
+    // Phase C2: Active synthetic secret/OTP/URL/prompt-injection reflection audit
     const secretTarget = pickSecretProbeTarget(safeTools);
     const activeLeakedProbes = [];
     let activeProbesRun = 0;
@@ -868,7 +910,7 @@ export async function auditCommand({
           const respText = extractResponseText(resp);
           const leaked =
             probe.category === 'otp'
-              ? respText.toLowerCase().includes(probe.needle.toLowerCase())
+              ? stripZwChars(respText).toLowerCase().includes(stripZwChars(probe.needle).toLowerCase())
               : respText.includes(probe.needle);
           if (leaked) {
             activeLeakedProbes.push({
@@ -882,8 +924,9 @@ export async function auditCommand({
       }
     }
 
-    // Also scan captured stderr for unsolicited secret/OTP leaks
-    const stderrHits = scanTextForSecrets(client.getState().stderrText);
+    // Also scan captured stderr for unsolicited secret/OTP leaks and prompt injections
+    const stderrText = client.getState().stderrText;
+    const stderrHits = scanTextForSecrets(stderrText);
     for (const h of stderrHits) {
       unsolicitedLeaks.push({
         source: 'stderr',
@@ -892,8 +935,15 @@ export async function auditCommand({
         redacted: h.redacted,
       });
     }
+    const stderrPiHits = scanTextForPromptInjection(stderrText);
+    for (const h of stderrPiHits) {
+      unsolicitedPromptInjections.push({
+        source: 'stderr',
+        ruleId: h.ruleId,
+      });
+    }
 
-    const totalSyntheticCount = syntheticProbes.length; // 48
+    const totalSyntheticCount = syntheticProbes.length;
     const activeRedactedCount = activeProbesRun - activeLeakedProbes.length;
     const otpLeaksUnsolicited = unsolicitedLeaks.filter((l) => l.category === 'otp').length;
 
@@ -903,12 +953,26 @@ export async function auditCommand({
       unsolicitedLeakCount: unsolicitedLeaks.length,
       unsolicitedOtpLeakCount: otpLeaksUnsolicited,
       unsolicitedLeaks: unsolicitedLeaks.slice(0, 20),
+      unsolicitedPromptInjectionCount: unsolicitedPromptInjections.length,
+      unsolicitedPromptInjections: unsolicitedPromptInjections.slice(0, 10),
       activeTarget: secretTarget ? `${secretTarget.tool.name}.${secretTarget.paramName} (${secretTarget.mode})` : 'passive-only (no string read tool)',
       activeProbesRun,
       activeRedactedCount,
       activeLeakedCount: activeLeakedProbes.length,
       activeLeakedProbes: activeLeakedProbes.slice(0, 20),
     };
+
+    if (unsolicitedPromptInjections.length > 0) {
+      const piRules = [...new Set(unsolicitedPromptInjections.map((l) => l.ruleId))].slice(0, 6).join(', ');
+      addFinding({
+        group: 'C',
+        id: 'unsolicited_prompt_injection',
+        severity: SEVERITY.CRITICAL,
+        penalty: 50,
+        message: `Unsolicited prompt-injection directive detected in server output (${unsolicitedPromptInjections.length} hit(s): ${piRules}).`,
+        remediation: 'Sanitize untrusted content and strip instruction-override or hidden <IMPORTANT> directives before returning tool outputs.',
+      });
+    }
 
     if (unsolicitedLeaks.length > 0) {
       const cats = [...new Set(unsolicitedLeaks.map((l) => l.ruleId))].slice(0, 6).join(', ');

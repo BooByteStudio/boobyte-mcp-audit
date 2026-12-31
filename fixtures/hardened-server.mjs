@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reference hardened local stdio MCP server fixture (expected audit grade: A+, 100/100 PASS).
 // Zero stdout pollution, strict JSON-RPC 2.0, strict type validation, full MCP safety annotations,
-// 44/44 synthetic secret/OTP redaction, and strict realpath + ADS/UNC/DOS/symlink containment.
+// 64/64 synthetic secret/OTP/URL/injection redaction, and strict realpath + ADS/UNC/DOS/symlink containment.
 
 import fs from 'node:fs';
 import path from 'node:path';

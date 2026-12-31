@@ -7,4 +7,10 @@ export { auditConfigFile, auditConfigObject, stripJsonc } from './audit-config.m
 export { buildPathSafetyProbes, isPathLikeParam, isUnsafePath } from './path-probes.mjs';
 export { buildMarkdownBadge, formatCliReport, formatJsonReport, formatMarkdownReport } from './reporter.mjs';
 export { calculateGrade, gradeMeetsThreshold, gradeToBadgeColor } from './scoring.mjs';
-export { buildSyntheticSecretProbes, redactSecretsInText, scanTextForSecrets } from './secret-probes.mjs';
+export {
+  PROMPT_INJECTION_RULES,
+  buildSyntheticSecretProbes,
+  redactSecretsInText,
+  scanTextForPromptInjection,
+  scanTextForSecrets,
+} from './secret-probes.mjs';

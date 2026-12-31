@@ -1,7 +1,7 @@
 {
   "name": "boobyte-mcp-audit",
   "version": "1.0.1",
-  "description": "Zero-dependency local stdio MCP security auditor: JSON-RPC strictness, tool safety surface, 44-probe secret/OTP leak checks, path safety, and read-only config audits.",
+  "description": "Zero-dependency local stdio MCP security auditor: JSON-RPC strictness, tool safety surface, 64-probe secret/OTP/URL/injection leak checks, path safety, and read-only config audits.",
   "type": "module",
   "license": "MIT",
   "dependencies": {},

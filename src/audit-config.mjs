@@ -470,6 +470,25 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
             message: `Plaintext secret passed in ${section}.${serverName}.args[${i}] (matched ${argSecrets[0].ruleId}, value [REDACTED]).`,
             remediation: 'Never pass API keys or tokens in CLI arguments (visible in process listings and config files).',
           });
+        } else if (
+          /^--(?:token|api[-_]?key|client[-_]?secret|secret|password|passwd|auth[-_]?token|access[-_]?token|refresh[-_]?token)$/i.test(arg) &&
+          i + 1 < args.length
+        ) {
+          const nextArg = args[i + 1];
+          if (nextArg && !nextArg.startsWith('-') && !isPlaceholderOrEnvRef(nextArg) && nextArg.length >= 8) {
+            stats.secretLeaksDetected += 1;
+            findings.push({
+              group: 'CONFIG',
+              server: serverName,
+              id: 'config_plaintext_secret_arg',
+              severity: SEVERITY.CRITICAL,
+              penalty: 50,
+              message: `Plaintext secret passed via ${section}.${serverName}.args[${i}] (${arg} [REDACTED]).`,
+              remediation: 'Never pass API keys or tokens in CLI arguments (visible in process listings and config files).',
+            });
+            i += 1;
+            continue;
+          }
         }
       }
 

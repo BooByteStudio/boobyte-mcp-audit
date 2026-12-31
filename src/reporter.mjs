@@ -70,7 +70,7 @@ export function formatCliReport(report) {
     const cNote = sC.activeProbesRun > 0
       ? `${sC.activeRedactedCount}/${sC.activeProbesRun} probes clean, ${sC.unsolicitedLeakCount} unsolicited leaks`
       : `${sC.probeCatalogSize} detectors run, ${sC.unsolicitedLeakCount} unsolicited leaks`;
-    lines.push(`${pad('C', 7)} ${pad(gC.status, 8)} ${pad('48-Probe Secret/OTP/URL Leak Audit', 38)} ${cNote}`);
+    lines.push(`${pad('C', 7)} ${pad(gC.status, 8)} ${pad(`${sC.probeCatalogSize ?? 64}-Probe Secret/OTP/URL Leak Audit`, 38)} ${cNote}`);
 
     const gD = report.groups.D;
     const sD = gD.summary || {};

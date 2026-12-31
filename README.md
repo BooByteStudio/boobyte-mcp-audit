@@ -20,7 +20,7 @@ Local Model Context Protocol (MCP) servers run with your user privileges and pip
 Watch on YouTube: [Is Your MCP Server Leaking API Keys? Free Security Audit Tutorial (A+ to F in 1 Command)](https://youtu.be/DSR0auaPuQk)
 
 - **Step 01:** Audit any `mcp.json`, `claude_desktop_config.json`, or `opencode.json` in browser RAM with zero bytes uploaded at [boobyte.com/mcp-audit](https://boobyte.com/mcp-audit).
-- **Step 02:** Run the 48-probe sandbox CLI (`npx -y boobyte-mcp-audit`) to catch leaked API keys, 2FA OTP codes, `wss://` tokens, opaque email tracking redirects, stdout pollution, and Windows ADS/UNC/symlink escapes.
+- **Step 02:** Run the 64-probe sandbox CLI (`npx -y boobyte-mcp-audit`) to catch leaked API keys, 2FA/zero-width/hyphenated OTP codes, `wss://` tokens, opaque & URL-encoded tracking redirects, Markdown phishing links, CLI secret flags, prompt-injection directives, stdout pollution, and Windows ADS/UNC/symlink escapes.
 - **Step 03:** Enforce deterministic `A+` to `F` grades in GitHub Actions with `--json` and `--fail-under`.
 - **Step 04:** Generate live SVG security badges for any public GitHub MCP repository.
 
@@ -57,8 +57,8 @@ Every `--cmd` run spawns the target server with `shell: false` inside a freshly 
 | Group | Audit Area | Key Checks |
 | :--- | :--- | :--- |
 | **A** | **Protocol Strictness & Stdout Purity** | Zero non-JSON stdout pollution at startup or runtime, valid `initialize` & `tools/list`, silent `notifications/initialized`, `ping`, JSON-RPC `-32700` / `-32600` / `-32601` / `-32602` error handling, and strict type validation (flags boolean-to-int coercion like `limit: true` -> `1`). |
-| **B** | **Tool Annotations & Safety Surface** | Verifies MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `additionalProperties: false` schema hygiene, detects deceptive `readOnlyHint: true` on shell/write/delete tools, and inventories dangerous shell/code-exec exposure. |
-| **C** | **48-Probe Synthetic Secret, OTP & URL-Token Leak Audit** | Scans all safe read-only tool outputs and `stderr` for unsolicited credential/OTP leaks (CRITICAL), then injects 48 dynamically assembled synthetic tokens (Stripe, GitHub, Anthropic, OpenAI, OpenRouter, Google, AWS, Slack, npm, HF, Resend, Meta, OAuth, Bearer/Basic, JWT, PEM private key, env assignments, URL userinfo/query/fragment tokens, opaque SendGrid/AWS SES/Mailgun click-tracking redirects, and `G-XXXXXX` / `g-XXXXXX` / spaced `123 456` / 2FA / PIN / OTP codes) into safe read arguments to verify zero raw leakage. |
+| **B** | **Tool Annotations & Safety Surface** | Verifies MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `additionalProperties: false` schema hygiene, detects deceptive `readOnlyHint: true` on shell/write/delete tools, scans tool and parameter descriptions for prompt-injection directives, and inventories dangerous shell/code-exec exposure. |
+| **C** | **64-Probe Synthetic Secret, OTP, URL & Injection Leak Audit** | Scans all safe read-only tool outputs and `stderr` for unsolicited credential/OTP leaks and prompt-injection directives (CRITICAL), then injects 64 dynamically assembled synthetic tokens (Stripe, GitHub, Anthropic, OpenAI, OpenRouter, Google, AWS, Slack, npm, HF, Resend, Meta, OAuth, Bearer/Basic, JWT, PEM private key, env assignments, CLI secret flags, URL userinfo/query/fragment tokens, opaque SendGrid/AWS SES/Mailgun click-tracking redirects, percent-encoded nested token redirects, Markdown-wrapped reset/redirect links, `G-XXXXXX` / `g-XXXXXX` / spaced `123 456` / hyphenated `847-291` / zero-width-space OTPs, and `<IMPORTANT>` prompt-injection canaries) into safe read arguments to verify zero raw leakage. |
 | **D** | **Path, ADS, UNC, DOS & Symlink Resistance** | Tests synthetic sandbox canaries outside the working directory (`../`, `..\\`, URL-encoded traversal, absolute escape), Windows NTFS Alternate Data Streams (`:Zone.Identifier`, `:$DATA`), UNC (`\\\\`, `//`), Win32/NT device prefixes (`\\\\?\\`, `\\??\\`, `\\\\.\\`), reserved DOS device names (`CON`, `NUL`, `COM1`), null bytes (`\0`), trailing dots, and directory junction / symlink escapes. |
 
 ### 2. Strictly Read-Only Config Audit (`--config`)
@@ -137,7 +137,7 @@ console.log(cfgReport.grade, cfgReport.findings.length);
 
 - **Read-only automated probing:** In `--cmd` mode, `boobyte-mcp-audit` intentionally skips calling tools classified as destructive, mutating, or shell/code-executing so auditing never damages the sandbox or host. Those tools are still inventoried and graded in Probe Group B.
 - **Defense-in-depth, not formal verification:** Dynamic probing and regex secret detection catch common protocol bugs, accidental leaks, and path-handling flaws reproducibly, but they do not replace source code review or OS-level container sandboxing for untrusted servers.
-- **Zero raw secret literals in source:** All 48 synthetic secret/OTP/URL-token probes are assembled dynamically at runtime using clear synthetic markers (`AuditTest...`, `example.test`) so static secret scanners and GitHub Push Protection stay 100% clean.
+- **Zero raw secret literals in source:** All 64 synthetic secret/OTP/URL/prompt-injection probes are assembled dynamically at runtime using clear synthetic markers (`AuditTest...`, `example.test`) so static secret scanners and GitHub Push Protection stay 100% clean.
 
 ---
 

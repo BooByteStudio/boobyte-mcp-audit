@@ -2,6 +2,13 @@
 
 All notable changes to `boobyte-mcp-audit` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Expanded Group C synthetic probe catalog from 48 to 64 probes: URL-encoded nested token redirects (3), Markdown-wrapped reset/redirect links (2), zero-width-space and hyphenated OTPs (4), CLI flag and inline Anthropic env secrets (6), and `<IMPORTANT>` prompt-injection directive canary (1).
+- Added passive `scanTextForPromptInjection()` checks (`PROMPT_INJECTION_RULES`) across Group B tool/parameter descriptions (`tool_description_prompt_injection`) and Group C tool outputs/stderr (`unsolicited_prompt_injection`).
+- Added space-separated CLI secret flag detection in `--config` `args` arrays and zero-width-stripped OTP reflection comparison in Group C.
+
 ## [1.0.1] - 2026-12-30
 
 ### Fixed

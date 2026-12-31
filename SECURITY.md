@@ -16,7 +16,7 @@
    - `dependencies: {}` (pure Node.js >=22.13.0 built-ins).
    - Zero outbound network requests during any audit.
 4. **Zero Raw Secret Literals in Repository:**
-   - All 44 synthetic secret, OTP, JWT, private key, and URL-token probes are constructed dynamically at runtime using non-production synthetic identifiers.
+   - All 64 synthetic secret, OTP, JWT, private key, URL-token, CLI flag, tracking-redirect, Markdown link, and prompt-injection canary probes are constructed dynamically at runtime using non-production synthetic identifiers.
 
 ## Reporting a Vulnerability
 
