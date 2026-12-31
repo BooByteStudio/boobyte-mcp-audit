@@ -13,6 +13,19 @@ Local Model Context Protocol (MCP) servers run with your user privileges and pip
 
 ---
 
+## 2-Minute Plain-English Video Walkthrough
+
+[![Watch BooByte MCP Audit 2-Minute Plain-English How-To](https://i.ytimg.com/vi/DSR0auaPuQk/maxresdefault.jpg)](https://youtu.be/DSR0auaPuQk)
+
+Watch on YouTube: [Is Your MCP Server Leaking API Keys? Free Security Audit Tutorial (A+ to F in 1 Command)](https://youtu.be/DSR0auaPuQk)
+
+- **Step 01:** Audit any `mcp.json`, `claude_desktop_config.json`, or `opencode.json` in browser RAM with zero bytes uploaded at [boobyte.com/mcp-audit](https://boobyte.com/mcp-audit).
+- **Step 02:** Run the 44-probe sandbox CLI (`npx -y boobyte-mcp-audit`) to catch leaked API keys, 2FA OTP codes, `wss://` tokens, stdout pollution, and Windows ADS/UNC/symlink escapes.
+- **Step 03:** Enforce deterministic `A+` to `F` grades in GitHub Actions with `--json` and `--fail-under`.
+- **Step 04:** Generate live SVG security badges for any public GitHub MCP repository.
+
+---
+
 ## Quickstart
 
 Requires **Node.js 22.13.0+** (`0` runtime packages installed):
