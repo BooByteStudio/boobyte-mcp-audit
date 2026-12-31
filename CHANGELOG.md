@@ -2,6 +2,18 @@
 
 All notable changes to `boobyte-mcp-audit` are documented in this file.
 
+## [1.0.1] - 2026-12-30
+
+### Fixed
+- Reordered `url_auth_token` before `url_userinfo` in `SECRET_DETECTOR_RULES` so URLs containing both userinfo (`user:pass@`) and query/fragment tokens (`?token=...`, `#access_token=...`) redact both secrets cleanly without leaking the token.
+- Extended `url_auth_token` to cover `ws://` and `wss://` endpoints and extended `url_userinfo` to cover `ws://`, `wss://`, `rediss://`, and `amqps://`, matching `--config` endpoint inspection.
+- Added `unknown_method_crash`, `unknown_tool_crash`, `unknown_method_error`, `unknown_tool_error`, and `server_crashed_mid_audit` findings so servers that exit mid-audit cannot silently skip Probe Groups C/D and score `A+ (100/100 PASS)`.
+- Attached `child.stdin.on('error', ...)` in `createStdioMcpClient()` to handle async `EPIPE`/`ERR_STREAM_DESTROYED` events gracefully when an audited server exits mid-write.
+- Stripped leading UTF-8 BOM (`\uFEFF`) in `stripJsonc()` for Windows PowerShell/Notepad JSON and JSONC configs.
+- Switched executable basename checks to `path.win32.basename()` and normalized `.cmd`/`.exe` suffixes for cross-platform Windows config detection on POSIX hosts.
+- Incremented `summary.secretLeaksDetected` for `config_url_userinfo_secret` and `config_url_token_secret`, and checked `fs.lstatSync()` directly in `auditConfigFile()` so dangling symlinks are rejected as symlinks.
+- Extended `uvx` version-pinning detection and remediation to handle both `uvx pkg==latest` (`==1.0.0`) and `uvx pkg@latest` (`@1.0.0`), plus exact `uvx pkg@1.2.3` pins.
+
 ## [1.0.0] - 2026-12-30
 
 ### Added

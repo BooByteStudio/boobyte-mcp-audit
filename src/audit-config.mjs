@@ -221,11 +221,22 @@ function inspectPackageRunner(command, args) {
 
   if (!packageSpec) return null;
 
-  // Determine version pinning status for npm (@scope/name@1.2.3 or name@1.2.3) and uvx (pkg==1.2.3)
+  // Determine version pinning status for npm (@scope/name@1.2.3 or name@1.2.3) and uvx (pkg==1.2.3 or pkg@1.2.3)
   let versionPart = '';
+  let pinSyntax = '@';
   if (pkgRunner === 'uvx') {
     const eqIdx = packageSpec.indexOf('==');
-    if (eqIdx !== -1) versionPart = packageSpec.slice(eqIdx + 2);
+    const isUrlSpec = /^(?:git\+|https?:|ssh:)/i.test(packageSpec);
+    const atIdx = isUrlSpec ? -1 : packageSpec.indexOf('@');
+    if (eqIdx !== -1) {
+      versionPart = packageSpec.slice(eqIdx + 2);
+      pinSyntax = '==';
+    } else if (atIdx > 0) {
+      versionPart = packageSpec.slice(atIdx + 1);
+      pinSyntax = '@';
+    } else {
+      pinSyntax = '==';
+    }
   } else {
     const atIdx = packageSpec.startsWith('@')
       ? packageSpec.indexOf('@', 1)
@@ -245,6 +256,7 @@ function inspectPackageRunner(command, args) {
     runner: pkgRunner,
     packageSpec,
     versionPart,
+    pinSyntax,
     hasAutoYes,
     isPinned: isExactSemver,
     isWildcardOrTag,
@@ -514,7 +526,7 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
     if (runnerInfo && !runnerInfo.isPinned) {
       stats.unpinnedRunnersDetected += 1;
       if (runnerInfo.isWildcardOrTag) {
-        const pinnedExample = runnerInfo.runner === 'uvx'
+        const pinnedExample = runnerInfo.pinSyntax === '=='
           ? runnerInfo.packageSpec.replace(/==[^=]+$/, '==1.0.0')
           : runnerInfo.packageSpec.replace(/@[^@]+$/, '@1.0.0');
         findings.push({
@@ -527,7 +539,7 @@ export function auditConfigObject(parsedConfig, { sourceLabel = '<inline>', fail
           remediation: `Pin an exact immutable version (e.g. "${pinnedExample}") to prevent upstream supply-chain hijacks.`,
         });
       } else {
-        const pinnedExample = runnerInfo.runner === 'uvx'
+        const pinnedExample = runnerInfo.pinSyntax === '=='
           ? `${runnerInfo.packageSpec}==1.0.0`
           : `${runnerInfo.packageSpec}@1.0.0`;
         findings.push({

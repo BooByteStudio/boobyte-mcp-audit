@@ -439,12 +439,15 @@ test('regression coverage: combo URL redaction, wss token detection, BOM JSONC, 
   const bomParsed = JSON.parse(stripJsonc('\uFEFF{ // bom\n "ok": true, }'));
   assert.equal(bomParsed.ok, true);
 
-  // 5. Windows backslash executable paths are caught regardless of host OS, and uvx==latest remediation fixes ==
+  // 5. Windows backslash executable paths are caught regardless of host OS, and uvx ==latest / @latest remediation is accurate
   const winCfg = auditConfigObject({
     mcpServers: {
       shell_srv: { command: 'C:\\Windows\\System32\\cmd.exe', args: ['/c', 'echo'] },
       npx_srv: { command: 'C:\\Program Files\\nodejs\\npx.cmd', args: ['-y', 'demo-mcp@latest'] },
       uvx_srv: { command: 'C:\\Tools\\uvx.exe', args: ['mcp-server-fetch==latest'] },
+      uvx_at_srv: { command: 'uvx', args: ['mcp-server-fetch@latest'] },
+      uvx_unpinned_srv: { command: 'uvx', args: ['mcp-server-fetch'] },
+      uvx_pinned_at_srv: { command: 'uvx', args: ['mcp-server-fetch@1.2.3'] },
     },
   });
   assert.ok(winCfg.findings.some((f) => f.server === 'shell_srv' && f.id === 'config_shell_wrapper'));
@@ -452,6 +455,13 @@ test('regression coverage: combo URL redaction, wss token detection, BOM JSONC, 
   const uvxFinding = winCfg.findings.find((f) => f.server === 'uvx_srv' && f.id === 'config_unpinned_latest_runner');
   assert.ok(uvxFinding, 'Expected uvx.exe ==latest finding');
   assert.match(uvxFinding.remediation, /mcp-server-fetch==1\.0\.0/);
+  const uvxAtFinding = winCfg.findings.find((f) => f.server === 'uvx_at_srv' && f.id === 'config_unpinned_latest_runner');
+  assert.ok(uvxAtFinding, 'Expected uvx @latest finding');
+  assert.match(uvxAtFinding.remediation, /mcp-server-fetch@1\.0\.0/);
+  const uvxUnpinnedFinding = winCfg.findings.find((f) => f.server === 'uvx_unpinned_srv' && f.id === 'config_unpinned_runner');
+  assert.ok(uvxUnpinnedFinding, 'Expected uvx unversioned finding');
+  assert.match(uvxUnpinnedFinding.remediation, /mcp-server-fetch==1\.0\.0/);
+  assert.equal(winCfg.findings.some((f) => f.server === 'uvx_pinned_at_srv'), false, 'Exact uvx pkg@1.2.3 must pass');
 
   // 6. Server exiting on unknown method must NOT score A+ (100/100 PASS)
   const tmp = makeTempDir();

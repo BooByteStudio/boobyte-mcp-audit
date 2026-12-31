@@ -1,6 +1,6 @@
 // Shared constants, exit codes, protocol versions, and grading thresholds for boobyte-mcp-audit.
 
-export const AUDIT_VERSION = '1.0.0';
+export const AUDIT_VERSION = '1.0.1';
 export const AUDIT_HOMEPAGE = 'https://boobyte.com/mcp-audit';
 
 export const EXIT_CODES = Object.freeze({
