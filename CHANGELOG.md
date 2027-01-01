@@ -5,6 +5,10 @@ All notable changes to `boobyte-mcp-audit` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Added `--format <cli|text|markdown|md|json>`, `--summary-file <path>`, and `--github-step-summary` flags for 1-line GitHub Actions PR/Step Summary Security Scorecards (zero em/en dashes, symlink-safe summary writes).
+- Upgraded `formatMarkdownReport()` to emit a crisp Security Scorecard table (`Grade`, `Score / 100`, `Verdict`, `64 Probes Executed`), Category Pass/Fail table, and Copy-Paste Remediation Checklist.
+- Added numeric score support (`0` to `100`, e.g. `--fail-under 90`) in `--fail-under` alongside letter grades `A+` to `F`.
+- Added copy-paste GitHub Actions CI Security Gate workflow snippet to `README.md`.
 - Expanded Group C synthetic probe catalog from 48 to 64 probes: URL-encoded nested token redirects (3), Markdown-wrapped reset/redirect links (2), zero-width-space and hyphenated OTPs (4), CLI flag and inline Anthropic env secrets (6), and `<IMPORTANT>` prompt-injection directive canary (1).
 - Added passive `scanTextForPromptInjection()` checks (`PROMPT_INJECTION_RULES`) across Group B tool/parameter descriptions (`tool_description_prompt_injection`) and Group C tool outputs/stderr (`unsolicited_prompt_injection`).
 - Added space-separated CLI secret flag detection in `--config` `args` arrays and zero-width-stripped OTP reflection comparison in Group C.

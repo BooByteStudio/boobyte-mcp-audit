@@ -2,9 +2,15 @@
 
 import { GRADE_ORDER, SEVERITY } from './constants.mjs';
 
-export function gradeMeetsThreshold(grade, minGrade = 'C') {
+export function gradeMeetsThreshold(grade, minGrade = 'C', score = null) {
+  const raw = String(minGrade ?? 'C').trim().toUpperCase();
+  if (/^\d+$/.test(raw)) {
+    const minScore = Number(raw);
+    if (!Number.isFinite(minScore) || minScore < 0 || minScore > 100) return false;
+    return Number.isFinite(Number(score)) && Number(score) >= minScore;
+  }
   const gIdx = GRADE_ORDER.indexOf(grade);
-  const mIdx = GRADE_ORDER.indexOf(minGrade);
+  const mIdx = GRADE_ORDER.indexOf(raw);
   if (gIdx === -1 || mIdx === -1) return false;
   return gIdx <= mIdx;
 }
@@ -83,7 +89,7 @@ export function calculateGrade(findings = [], { failUnder = 'C' } = {}) {
 
   const finalIdx = Math.max(GRADE_ORDER.indexOf(rawGrade), strictestCapIdx);
   const grade = GRADE_ORDER[finalIdx] || 'F';
-  const pass = counts.critical === 0 && gradeMeetsThreshold(grade, failUnder);
+  const pass = counts.critical === 0 && gradeMeetsThreshold(grade, failUnder, score);
 
   return {
     score,

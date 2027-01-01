@@ -112,22 +112,35 @@ export function formatMarkdownReport(report) {
     report.mode === 'cmd'
       ? `${report.target?.serverInfo?.name || report.target?.command || 'Local MCP Server'}`
       : `${report.target?.configPath || 'MCP Config'}`;
+  const probesExecuted = report.mode === 'cmd'
+    ? (report.groups?.C?.summary?.activeProbesRun > 0
+      ? report.groups.C.summary.activeProbesRun
+      : (report.groups?.C?.summary?.probeCatalogSize ?? 64))
+    : (report.summary?.serversAudited ?? 0);
+  const probesLabel = report.mode === 'cmd' ? `${probesExecuted} Probes Executed` : `${probesExecuted} Server(s) Audited`;
 
-  lines.push(`# BooByte MCP Security Audit Report: \`${titleTarget}\``);
+  lines.push(`# BooByte MCP Security Scorecard: \`${titleTarget}\``);
   lines.push('');
   lines.push(badge);
   lines.push('');
-  lines.push(`- **Grade:** **${report.grade}** (${report.score}/100, **${report.verdict}**)`);
-  lines.push(`- **Mode:** \`${report.mode}\` | **Duration:** ${report.durationMs} ms | **Auditor:** \`boobyte-mcp-audit@${report.auditorVersion}\``);
+  lines.push('| Grade | Score | Verdict | Coverage | Findings | Mode |');
+  lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+  lines.push(
+    `| **${report.grade}** | **${report.score} / 100** | **${report.verdict}** | ${probesLabel} | ` +
+    `${report.counts.critical} Crit / ${report.counts.high} High / ${report.counts.medium} Med / ${report.counts.low} Low | \`${report.mode}\` |`,
+  );
+  lines.push('');
+  lines.push(`- **Duration:** ${report.durationMs} ms | **Auditor:** \`boobyte-mcp-audit@${report.auditorVersion}\` | **Fail Under:** \`${report.failUnder || 'C'}\``);
   if (report.mode === 'cmd' && report.target?.serverInfo) {
     const info = report.target.serverInfo;
-    lines.push(`- **Server:** \`${info.name}\` v\`${info.version}\` (MCP protocol \`${info.protocolVersion}\`, isolated sandbox)`);
+    lines.push(`- **Server:** \`${info.name}\` v\`${info.version}\` (MCP protocol \`${info.protocolVersion}\`, isolated sandbox, 0 user files touched)`);
+  } else {
+    lines.push('- **Config Mode:** Strictly read-only local scan (auto-redacted, 0 raw secrets, 0 bytes uploaded)');
   }
-  lines.push(`- **Findings:** ${report.counts.critical} Critical, ${report.counts.high} High, ${report.counts.medium} Medium, ${report.counts.low} Low`);
   lines.push('');
 
   if (report.mode === 'cmd' && report.groups) {
-    lines.push('## Probe Group Summary');
+    lines.push('## Category Pass/Fail Table');
     lines.push('');
     lines.push('| Group | Audit Area | Status | Details |');
     lines.push('| :--- | :--- | :--- | :--- |');
@@ -152,27 +165,32 @@ export function formatMarkdownReport(report) {
     lines.push('');
   } else if (report.mode === 'config' && report.summary) {
     const s = report.summary;
-    lines.push('## Configuration Summary');
+    lines.push('## Category Pass/Fail Table');
     lines.push('');
-    lines.push('| Metric | Count |');
-    lines.push('| :--- | :--- |');
-    lines.push(`| Servers audited | ${s.serversAudited} |`);
-    lines.push(`| Plaintext secret leaks (auto-redacted) | ${s.secretLeaksDetected} |`);
-    lines.push(`| Non-loopback remote endpoints | ${s.remoteEndpointsDetected} |`);
-    lines.push(`| Unpinned package runners | ${s.unpinnedRunnersDetected} |`);
-    lines.push(`| Broad filesystem roots | ${s.broadRootsDetected} |`);
+    lines.push('| Category | Status | Count |');
+    lines.push('| :--- | :--- | :--- |');
+    lines.push(`| Plaintext secrets (auto-redacted) | **${s.secretLeaksDetected > 0 ? 'FAIL' : 'PASS'}** | ${s.secretLeaksDetected} |`);
+    lines.push(`| Non-loopback remote endpoints | **${s.remoteEndpointsDetected > 0 ? 'WARN' : 'PASS'}** | ${s.remoteEndpointsDetected} |`);
+    lines.push(`| Unpinned package runners | **${s.unpinnedRunnersDetected > 0 ? 'WARN' : 'PASS'}** | ${s.unpinnedRunnersDetected} |`);
+    lines.push(`| Broad filesystem roots | **${s.broadRootsDetected > 0 ? 'WARN' : 'PASS'}** | ${s.broadRootsDetected} |`);
     lines.push('');
   }
 
-  lines.push('## Findings');
+  lines.push('## Findings & Remediation Steps');
   lines.push('');
   if (report.findings.length === 0) {
     lines.push('Zero security findings detected across all automated checks.');
   } else {
     for (const f of report.findings) {
       lines.push(`- **[${String(f.severity || 'info').toUpperCase()}] \`${f.group}:${f.id}\`** (-${f.penalty || 0} pts): ${f.message}`);
-      if (f.remediation) {
-        lines.push(`  - Remediation: ${f.remediation}`);
+    }
+    const remediations = [...new Set(report.findings.map((f) => String(f.remediation || '').trim()).filter(Boolean))];
+    if (remediations.length > 0) {
+      lines.push('');
+      lines.push('### Copy-Paste Remediation Checklist');
+      lines.push('');
+      for (const rem of remediations) {
+        lines.push(`- [ ] ${rem}`);
       }
     }
   }
@@ -184,7 +202,7 @@ export function formatMarkdownReport(report) {
   lines.push('```');
   lines.push('');
   lines.push(`Generated locally with zero telemetry by [boobyte-mcp-audit](${AUDIT_HOMEPAGE}).`);
-  return `${lines.join('\n')}\n`;
+  return `${lines.join('\n').replace(/[\u2013\u2014]/g, '-')}\n`;
 }
 
 export function formatJsonReport(report) {

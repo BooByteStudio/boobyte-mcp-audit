@@ -124,9 +124,13 @@ const VALUE_FLAGS = new Set([
   '--args',
   '--arg',
   '--config',
+  '--format',
+  '--summary-file',
   '--timeout',
   '--fail-under',
 ]);
+
+const VALID_FORMATS = new Set(['cli', 'text', 'markdown', 'md', 'json']);
 
 export function parseCliArgs(argv) {
   const opts = {
@@ -135,6 +139,9 @@ export function parseCliArgs(argv) {
     extraArgs: [],
     passthrough: [],
     configPath: '',
+    format: '',
+    summaryFile: '',
+    githubStepSummary: false,
     json: false,
     markdown: false,
     noFail: false,
@@ -167,6 +174,7 @@ export function parseCliArgs(argv) {
     if (a === '-v' || a === '--version') { opts.version = true; continue; }
     if (a === '--json') { opts.json = true; continue; }
     if (a === '--markdown' || a === '--md') { opts.markdown = true; continue; }
+    if (a === '--github-step-summary') { opts.githubStepSummary = true; continue; }
     if (a === '--no-fail') { opts.noFail = true; continue; }
     if (a === '--inherit-env') { opts.inheritEnv = true; continue; }
 
@@ -181,6 +189,19 @@ export function parseCliArgs(argv) {
         opts.extraArgs.push(val);
       } else if (a === '--config') {
         opts.configPath = val;
+      } else if (a === '--format') {
+        const fmt = val.trim().toLowerCase();
+        if (!VALID_FORMATS.has(fmt)) {
+          throw new Error(`--format must be one of: cli, text, markdown, md, json (received "${val}")`);
+        }
+        opts.format = fmt;
+        if (fmt === 'json') opts.json = true;
+        else if (fmt === 'markdown' || fmt === 'md') opts.markdown = true;
+      } else if (a === '--summary-file') {
+        if (!val.trim() || val.includes('\0')) {
+          throw new Error('--summary-file must be a valid non-empty file path.');
+        }
+        opts.summaryFile = val;
       } else if (a === '--timeout') {
         const n = Number(val);
         if (!Number.isInteger(n) || n < MIN_TIMEOUT_MS || n > MAX_TIMEOUT_MS) {
@@ -188,11 +209,18 @@ export function parseCliArgs(argv) {
         }
         opts.timeoutMs = n;
       } else if (a === '--fail-under') {
-        const g = val.trim().toUpperCase();
-        if (!GRADE_ORDER.includes(g)) {
-          throw new Error(`--fail-under must be one of: ${GRADE_ORDER.join(', ')}`);
+        const raw = val.trim().toUpperCase();
+        if (/^\d+$/.test(raw)) {
+          const scoreMin = Number(raw);
+          if (!Number.isInteger(scoreMin) || scoreMin < 0 || scoreMin > 100) {
+            throw new Error('--fail-under numeric score must be an integer between 0 and 100.');
+          }
+          opts.failUnder = String(scoreMin);
+        } else if (GRADE_ORDER.includes(raw)) {
+          opts.failUnder = raw;
+        } else {
+          throw new Error(`--fail-under must be one of: ${GRADE_ORDER.join(', ')} or an integer score 0 to 100`);
         }
-        opts.failUnder = g;
       }
       continue;
     }

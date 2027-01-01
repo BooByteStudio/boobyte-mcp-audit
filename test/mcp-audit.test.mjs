@@ -580,6 +580,87 @@ test('expanded red-team checks: prompt-injection tool poisoning, zero-width OTP 
   }
 });
 
+test('CI Markdown scorecard: --format markdown, numeric --fail-under 90, --summary-file, --github-step-summary, and symlink refusal', () => {
+  const tmp = makeTempDir();
+  try {
+    // 1. --format markdown with --fail-under 90 on hardened fixture -> exit 0, scorecard table, 64 Probes Executed, 0 dashes
+    const mdRes = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--fail-under', '90', '--format', 'markdown'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(mdRes.status, EXIT_CODES.PASS, `stderr: ${mdRes.stderr}`);
+    assert.match(mdRes.stdout, /BooByte MCP Security Scorecard/);
+    assert.match(mdRes.stdout, /\| Grade \| Score \| Verdict \| Coverage \| Findings \| Mode \|/);
+    assert.match(mdRes.stdout, /100 \/ 100/);
+    assert.match(mdRes.stdout, /64 Probes Executed/);
+    assert.match(mdRes.stdout, /## Category Pass\/Fail Table/);
+    assert.equal(/[\u2013\u2014]/.test(mdRes.stdout), false);
+
+    // 2. --format json and invalid --format / invalid --fail-under numeric
+    const fmtJson = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--format', 'json'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(fmtJson.status, EXIT_CODES.PASS);
+    assert.equal(JSON.parse(fmtJson.stdout).score, 100);
+
+    const badFmt = spawnSync(process.execPath, [BIN_PATH, '--format', 'xml', '--cmd', process.execPath], { encoding: 'utf8' });
+    assert.equal(badFmt.status, EXIT_CODES.ERROR);
+
+    const badNum = spawnSync(process.execPath, [BIN_PATH, '--fail-under', '101', '--cmd', process.execPath], { encoding: 'utf8' });
+    assert.equal(badNum.status, EXIT_CODES.ERROR);
+
+    // 3. --fail-under 90 rejects numeric score < 90 and leaky server emits Copy-Paste Remediation Checklist in summary file
+    assert.equal(calculateGrade([{ severity: 'low', penalty: 12 }], { failUnder: '90' }).pass, false);
+    assert.equal(calculateGrade([{ severity: 'low', penalty: 5 }], { failUnder: '90' }).pass, true);
+    assert.equal(calculateGrade([{ severity: 'critical', penalty: 5 }], { failUnder: '10' }).pass, false);
+
+    const summaryPath = path.join(tmp, 'step-summary.md');
+    const leakySum = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', LEAKY_FIXTURE, '--fail-under', '90', '--summary-file', summaryPath],
+      { encoding: 'utf8' },
+    );
+    assert.equal(leakySum.status, EXIT_CODES.FAIL);
+    const summaryText = fs.readFileSync(summaryPath, 'utf8');
+    assert.match(summaryText, /### Copy-Paste Remediation Checklist/);
+    assert.match(summaryText, /\[ \] /);
+    assert.equal(/[\u2013\u2014]/.test(summaryText), false);
+
+    // 4. --github-step-summary appends to GITHUB_STEP_SUMMARY env path
+    const ghSummary = path.join(tmp, 'gh-summary.md');
+    const ghRes = spawnSync(
+      process.execPath,
+      [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--github-step-summary'],
+      { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: ghSummary } },
+    );
+    assert.equal(ghRes.status, EXIT_CODES.PASS);
+    assert.match(fs.readFileSync(ghSummary, 'utf8'), /64 Probes Executed/);
+
+    // 5. Symlink summary target is rejected (when OS permits file symlinks)
+    const linkPath = path.join(tmp, 'sym-summary.md');
+    let madeLink = false;
+    try {
+      fs.symlinkSync(summaryPath, linkPath, 'file');
+      madeLink = true;
+    } catch {
+      // Expected on Windows without Developer Mode
+    }
+    if (madeLink) {
+      const symRes = spawnSync(
+        process.execPath,
+        [BIN_PATH, '--cmd', process.execPath, '--arg', HARDENED_FIXTURE, '--summary-file', linkPath],
+        { encoding: 'utf8' },
+      );
+      assert.equal(symRes.status, EXIT_CODES.ERROR);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('repository hygiene: 0 runtime deps, >=22.13.0 engine, LF CLI with pre-import version guard, 0 em/en dashes, and 0 raw secret literals', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.dependencies, {});

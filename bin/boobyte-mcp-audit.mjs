@@ -2,6 +2,8 @@
 // BooByte MCP Audit CLI: zero-dependency local stdio MCP security auditor ("SSL Labs CLI for Local MCP").
 // Checks Node.js >= 22.13.0 BEFORE dynamically importing internal modules.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
 
 function checkNodeVersion() {
@@ -44,10 +46,13 @@ function printHelp() {
   console.log('  --config <path>        Strictly read-only audit of mcp.json / claude_desktop_config.json / opencode.json');
   console.log('');
   console.log('Options:');
+  console.log('  --format <fmt>         Output format: cli, text, markdown, md, json (default: cli)');
   console.log('  --json                 Output machine-readable JSON report to stdout');
-  console.log('  --markdown, --md       Output Markdown report with boobyte.com/mcp-audit grade badge');
+  console.log('  --markdown, --md       Output Markdown Security Scorecard with grade badge');
+  console.log('  --summary-file <path>  Append Markdown scorecard to <path> (e.g. $GITHUB_STEP_SUMMARY)');
+  console.log('  --github-step-summary  Append Markdown scorecard to GITHUB_STEP_SUMMARY if set');
   console.log('  --timeout <ms>         Per-request JSON-RPC timeout in ms (500 to 60000, default: 5000)');
-  console.log('  --fail-under <grade>   Minimum passing grade: A+, A, A-, B, C, D, F (default: C)');
+  console.log('  --fail-under <val>     Min passing grade (A+, A, A-, B, C, D, F) or score 0 to 100 (default: C)');
   console.log('  --no-fail              Always exit 0 after producing a report (even on grade F)');
   console.log('  --inherit-env          Inherit current process environment instead of clean sandbox env');
   console.log('  --version, -v          Print version');
@@ -90,8 +95,29 @@ async function main() {
     process.exit(EXIT_CODES.ERROR);
   }
   if (opts.json && opts.markdown) {
-    console.error('Error: Specify either --json or --markdown, not both.');
+    console.error('Error: Specify either --json or --markdown (via flags or --format), not both.');
     process.exit(EXIT_CODES.ERROR);
+  }
+
+  const resolvedSummaryPath = opts.summaryFile
+    ? path.resolve(opts.summaryFile)
+    : (opts.githubStepSummary && process.env.GITHUB_STEP_SUMMARY ? path.resolve(process.env.GITHUB_STEP_SUMMARY) : '');
+
+  if (resolvedSummaryPath) {
+    try {
+      const st = fs.lstatSync(resolvedSummaryPath);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink summary path: ${resolvedSummaryPath}`);
+      }
+      if (st.isDirectory()) {
+        throw new Error(`Summary path is a directory: ${resolvedSummaryPath}`);
+      }
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        console.error(`Error: ${err.message}`);
+        process.exit(EXIT_CODES.ERROR);
+      }
+    }
   }
 
   let report;
@@ -122,12 +148,24 @@ async function main() {
     process.exit(EXIT_CODES.ERROR);
   }
 
+  const markdownOutput = (opts.markdown || resolvedSummaryPath) ? formatMarkdownReport(report) : '';
+
   if (opts.json) {
     process.stdout.write(formatJsonReport(report));
   } else if (opts.markdown) {
-    process.stdout.write(formatMarkdownReport(report));
+    process.stdout.write(markdownOutput);
   } else {
     process.stdout.write(formatCliReport(report));
+  }
+
+  if (resolvedSummaryPath) {
+    try {
+      fs.mkdirSync(path.dirname(resolvedSummaryPath), { recursive: true });
+      fs.appendFileSync(resolvedSummaryPath, `${markdownOutput}\n`, 'utf8');
+    } catch (err) {
+      console.error(`Error writing summary file: ${err.message}`);
+      process.exit(EXIT_CODES.ERROR);
+    }
   }
 
   if (!opts.noFail && !report.pass) {

@@ -37,8 +37,11 @@ npx boobyte-mcp-audit --cmd "node ./path/to/mcp-server.mjs" --args "--mcp --demo
 # Emit strict machine-readable JSON for CI pipelines
 npx boobyte-mcp-audit --cmd "node ./path/to/mcp-server.mjs" --args "--mcp --demo" --json
 
-# Emit a Markdown report with a shields.io grade badge linking to boobyte.com/mcp-audit
-npx boobyte-mcp-audit --cmd "node ./path/to/mcp-server.mjs" --args "--mcp --demo" --markdown
+# Emit a Markdown Security Scorecard with a shields.io grade badge linking to boobyte.com/mcp-audit
+npx -y boobyte-mcp-audit --cmd "node ./path/to/mcp-server.mjs" --args "--mcp --demo" --format markdown
+
+# Append the scorecard directly to GitHub Actions Step Summary (or --summary-file <path>)
+npx -y boobyte-mcp-audit --cmd "node ./path/to/mcp-server.mjs" --args "--mcp --demo" --markdown >> "$GITHUB_STEP_SUMMARY"
 
 # Strictly read-only audit of an existing MCP client config (auto-redacts any detected secrets)
 npx boobyte-mcp-audit --config ~/.cursor/mcp.json
@@ -72,6 +75,34 @@ Supports `mcpServers` (Claude Desktop, Cursor, Windsurf, Antigravity), `servers`
 
 ---
 
+## GitHub Actions CI Security Gate (Copy-Paste)
+
+Drop this workflow into `.github/workflows/mcp-audit.yml` to grade your MCP server on every PR, fail below score `90`, and post a clean Markdown Security Scorecard straight into the GitHub Actions job summary:
+
+```yaml
+name: MCP Security Audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run BooByte 64-Probe MCP Audit
+        run: npx -y boobyte-mcp-audit --cmd "node ./bin/my-mcp-server.mjs" --args "--mcp --demo" --fail-under 90 --markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+You can also pass `--summary-file "$GITHUB_STEP_SUMMARY"` (or `--github-step-summary`) while printing the CLI table or `--json` to stdout.
+
+---
+
 ## Grading Scale (`A+` to `F`)
 
 Scores start at `100` and apply transparent, deterministic deductions per finding:
@@ -101,10 +132,13 @@ Scores start at `100` and apply transparent, deterministic deductions per findin
 --args <string>        Additional argument string for --cmd (supports quotes and JSON arrays)
 --arg <value>          Append one literal argument (repeatable, safe for paths with spaces)
 --config <path>        Strictly read-only audit of an MCP JSON/JSONC configuration file
+--format <fmt>         Output format: cli, text, markdown, md, json (default cli)
 --json                 Emit pure machine-readable JSON report to stdout
---markdown, --md       Emit Markdown report + boobyte.com/mcp-audit badge snippet
+--markdown, --md       Emit Markdown Security Scorecard + boobyte.com/mcp-audit badge snippet
+--summary-file <path>  Append Markdown scorecard to <path> (e.g. $GITHUB_STEP_SUMMARY)
+--github-step-summary  Append Markdown scorecard to GITHUB_STEP_SUMMARY if set
 --timeout <ms>         Per-request JSON-RPC timeout (500 to 60000 ms, default 5000)
---fail-under <grade>   Minimum passing grade: A+, A, A-, B, C, D, F (default C)
+--fail-under <val>     Minimum passing grade (A+, A, A-, B, C, D, F) or numeric score 0 to 100 (default C)
 --no-fail              Exit 0 even when the audit verdict is FAIL
 --inherit-env          Inherit caller process.env instead of clean minimal sandbox env
 --version, -v          Print version
